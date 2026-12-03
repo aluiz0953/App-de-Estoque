@@ -40,7 +40,7 @@ jobs:
           test "v$VERSION" = "$TAG" || { echo "Tag $TAG != package.json v$VERSION"; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
