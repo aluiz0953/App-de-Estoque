@@ -1,0 +1,59 @@
+import { Hono } from "hono";
+import { sha256Hex } from "../lib/cripto";
+import { Erro, ehObjeto, invalido, oneOf } from "../lib/erros";
+import { lerCorpo } from "../lib/http";
+import { LEITURA, autenticar, exigir } from "../middleware";
+import { entrada, saida } from "../servicos/estoque";
+import { comIdem, type Idem } from "../servicos/idem";
+import type { Ctx } from "../tipos";
+
+export const sync = new Hono<Ctx>();
+sync.use("*", autenticar, exigir(...LEITURA));
+
+export const MAX_MUTACOES = 20;
+
+/** Lote de mutações offline, em ordem. Cada uma é idempotente por `id` e tem a sua própria transação. */
+sync.post("/mutacoes", async (c) => {
+  const { dados } = await lerCorpo(c);
+  if (!Array.isArray(dados.mutacoes) || dados.mutacoes.length === 0) throw invalido("Informe mutacoes");
+  if (dados.mutacoes.length > MAX_MUTACOES) throw invalido(`Máximo de ${MAX_MUTACOES} mutações por chamada`);
+  const uid = c.get("sessao").usuarioId;
+  const resultados: unknown[] = [];
+
+  for (const m of dados.mutacoes) {
+    const mid = ehObjeto(m) && typeof m.id === "string" && m.id.length > 0 && m.id.length <= 100 ? m.id : null;
+    if (!ehObjeto(m) || !mid) {
+      resultados.push({ id: ehObjeto(m) ? m.id ?? null : null, estado: "CONFLITO", http: 400, codigo: "VALIDACAO", mensagem: "Mutação sem id válido" });
+      continue;
+    }
+    try {
+      const tipo = oneOf(m.tipo, ["ENTRADA", "SAIDA"] as const, "tipo");
+      const payload = ehObjeto(m.payload) ? { ...m.payload, ocorridoEm: m.ocorridoEm ?? m.payload.ocorridoEm } : {};
+      const caminho = tipo === "ENTRADA" ? "/api/estoque/entrada" : "/api/estoque/saida/fifo";
+      const idem: Idem = {
+        id: mid,
+        usuarioId: uid,
+        metodo: "POST",
+        caminho,
+        hash: await sha256Hex(`POST ${caminho}\n${JSON.stringify(payload)}`),
+      };
+      const r = await comIdem(c.env.DB, idem, () =>
+        tipo === "ENTRADA" ? entrada(c.env.DB, uid, payload, idem) : saida(c.env.DB, uid, payload, "FIFO", idem),
+      );
+      const corpo = r.body as Record<string, any>;
+      const ok = r.status < 300;
+      resultados.push({
+        id: mid,
+        estado: !ok ? "CONFLITO" : r.replayed ? "DUPLICADA" : "APLICADA",
+        http: r.status,
+        ...(ok ? {} : { codigo: corpo?.codigo, mensagem: corpo?.mensagem ?? corpo?.message }),
+        ...(ok && tipo === "ENTRADA" ? { recurso: { loteId: corpo?.id } } : {}),
+      });
+    } catch (e) {
+      if (e instanceof Erro && e.status < 500 && e.status !== 429)
+        resultados.push({ id: mid, estado: "CONFLITO", http: e.status, codigo: e.codigo, mensagem: e.message });
+      else resultados.push({ id: mid, estado: "ERRO_TRANSITORIO", http: 503, mensagem: "Erro temporário; reenvie." });
+    }
+  }
+  return c.json({ resultados });
+});
