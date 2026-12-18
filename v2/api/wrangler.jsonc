@@ -1,0 +1,17 @@
+{
+  // Configuração LOCAL. Os ids abaixo são marcadores: nenhum recurso Cloudflare foi criado.
+  // Antes de publicar, o dono cria o D1/R2 e troca database_id (ver README).
+  "name": "estoque-tico-tica-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": { "TZ_NEGOCIO": "America/Sao_Paulo", "AMBIENTE": "local" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "estoque", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [{ "binding": "REVISTAS", "bucket_name": "estoque-revistas" }],
+  "triggers": {
+    // UTC: 07:00 e 07:30 e 03:00 em Brasília (UTC-3)
+    "crons": ["0 10 * * *", "30 10 * * *", "0 6 * * *"]
+  }
+}
