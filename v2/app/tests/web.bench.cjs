@@ -20,14 +20,14 @@ const big = rows(stress),
     data.migrate(null, null, require(process.cwd() + "/data/seed.ts").products),
   );
 const server = http.createServer((req, res) => {
-  let file = path.join(root, req.url.split("?")[0]);
-  if (!file.startsWith(root + path.sep)) {
+  let file = path.resolve(root, "." + path.posix.normalize("/" + req.url.split("?")[0]));
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile())
+    file = path.resolve(root, "index.html");
+  if (!file.startsWith(path.resolve(root) + path.sep)) {
     res.writeHead(403);
     res.end();
     return;
   }
-  if (!fs.existsSync(file) || !fs.statSync(file).isFile())
-    file = root + "/index.html";
   // Instrument only the HTTP response. Fail below if Metro changes the matching code.
   let body = fs.readFileSync(file);
   if (file.endsWith(".js")) {
