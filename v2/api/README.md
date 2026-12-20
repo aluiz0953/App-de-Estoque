@@ -1,6 +1,6 @@
 # API do estoque — Tico e Tica · Perfumaria
 
-Cloudflare Worker (TypeScript, Hono) + D1 (SQLite) + R2 (páginas das revistas). Especificação: `../docs/spec-backend.md` (a seção 10 registra a revisão cruzada com o Nemotron).
+Cloudflare Worker (TypeScript, Hono) + D1 (SQLite; inclui as páginas das revistas). Especificação: `../docs/spec-backend.md` (a seção 10 registra a revisão cruzada com o Nemotron).
 
 Nada aqui foi publicado nem criou recurso na Cloudflare: o `database_id` do `wrangler.jsonc` é um marcador.
 
@@ -34,7 +34,7 @@ Cobertura: saída FIFO/FEFO multilote e 409 sem gravar nada, corrida de duas sa�
 - **Idempotência.** `Idempotency-Key` em `entrada`, `saida/*`, `POST /pedidos` e `PUT /pedidos/{id}/confirmar` (a linha de `mutacoes_processadas` vai no mesmo batch dos efeitos). Outros métodos ignoram o cabeçalho. `POST /sync/mutacoes` aceita até **20** mutações por chamada.
 - **Cron (UTC)** — `0 10 * * *` rotina (vence lotes, gera notificações, 07:00 BRT), `30 10 * * *` e-mail (07:30 BRT), `0 6 * * *` limpeza (03:00 BRT). "Hoje" = dia em `America/Sao_Paulo`, calculado no Worker.
 - **Auditoria** só de login e métodos que alteram (`/estoque`, `/produtos`, `/usuarios`), via `waitUntil`.
-- **Revistas.** O painel renderiza o PDF e envia JPEGs: `POST /revistas` → `PUT /revistas/{id}/paginas/{n}` (0 = capa) → `POST /revistas/{id}/finalizar`.
+- **Revistas (no D1, sem R2).** O painel renderiza o PDF e envia imagens: `POST /revistas` → `PUT /revistas/{id}/paginas/{n}` (0 = capa) → `POST /revistas/{id}/finalizar`. Aceita JPEG, PNG e WebP; **máx. 1,8 MiB (1.887.436 bytes) por página** (limite de ~2 MB por linha do D1) — acima disso, `413 PAGINA_GRANDE`. Bytes em `revista_paginas_dados` (BLOB, ETag = sha256, `ON DELETE CASCADE`); a tabela antiga `revista_paginas` (r2_key) ficou sem uso. Leitura com `ETag`/`304` (no 304 o BLOB nem é lido). Uma revista de 30 páginas ≈ 20–40 MB; o plano gratuito do D1 tem 5 GB no total. **Migrar para R2 depois:** ativar R2, criar bucket, ler `revista_paginas_dados` e gravar no bucket (chave `revistas/{id}/{n}`), e trocar só `imagem()`/`PUT` em `src/rotas/revistas.ts`; o contrato HTTP não muda.
 
 ## Segredos e configuração (só os nomes)
 
@@ -46,14 +46,14 @@ Cobertura: saída FIFO/FEFO multilote e 409 sem gravar nada, corrida de duas sa�
 | `TZ_NEGOCIO` | `vars` | `America/Sao_Paulo` (informativo; o código usa esse fuso) |
 | `AMBIENTE` | `vars` | `local` só em desenvolvimento |
 | `CORS_ORIGENS` | `vars` | origens do app web, separadas por vírgula (padrão `http://localhost:8081,http://127.0.0.1:8081`); só o que estiver na lista recebe CORS. Inclua a origem publicada ao fazer o deploy |
-| `DB`, `REVISTAS` | bindings | D1 e R2 |
+| `DB` | binding | D1 (dados e páginas das revistas) |
 | `RL_GERAL`, `RL_LOGIN` | bindings (opcionais) | Rate Limiting: 300/min geral e 10/min no login por IP. Declare em `wrangler.jsonc` (`ratelimits`) ao publicar |
 
 Segredos locais ficam em `.dev.vars` (ignorado pelo git). Nunca coloque credenciais reais no repositório.
 
 ## Antes de publicar (a fazer pelo dono / com ele)
 
-1. `wrangler login` feito pelo dono; criar o D1 e o bucket R2; trocar `database_id` no `wrangler.jsonc`.
+1. `wrangler login` feito pelo dono; criar o D1 (R2 não é necessário); trocar `database_id` no `wrangler.jsonc`.
 2. `wrangler d1 migrations apply estoque --remote`; criar o primeiro ADMIN com o script (gera SQL, sem credencial padrão).
 3. Definir `EMAIL_API_KEY`/`EMAIL_REMETENTE` e o domínio com SPF/DKIM.
 4. Usar o **plano pago do Workers**: o login faz PBKDF2 de 100.000 iterações (máximo do runtime). No plano gratuito (10 ms de CPU) pode estourar.

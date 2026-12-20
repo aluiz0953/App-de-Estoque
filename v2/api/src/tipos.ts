@@ -2,7 +2,6 @@ export type Papel = "ADMIN" | "MANAGER" | "OPERATOR" | "AUDITOR";
 
 export interface Bindings {
   DB: D1Database;
-  REVISTAS: R2Bucket;
   RL_GERAL?: RateLimit;
   RL_LOGIN?: RateLimit;
   TZ_NEGOCIO?: string;

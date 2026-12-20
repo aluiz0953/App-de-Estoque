@@ -1,5 +1,5 @@
 {
-  // D1 criado na conta do dono em 2026-12-18. R2 ainda não ativado.
+  // D1 criado na conta do dono em 2026-12-18. R2 não é usado: as páginas das revistas ficam no D1 (tabela revista_paginas_dados, migração 0002).
   "name": "estoque-tico-tica-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-01",
@@ -8,8 +8,6 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "estoque", "database_id": "41357407-45d1-4c0b-a55c-6c5e5ca1fc85", "migrations_dir": "migrations" }
   ],
-  // R2 (revistas): ativar R2 no painel, criar o bucket estoque-revistas e reabilitar:
-  // "r2_buckets": [{ "binding": "REVISTAS", "bucket_name": "estoque-revistas" }],
   "triggers": {
     // UTC: 07:00 e 07:30 e 03:00 em Brasília (UTC-3)
     "crons": ["0 10 * * *", "30 10 * * *", "0 6 * * *"]

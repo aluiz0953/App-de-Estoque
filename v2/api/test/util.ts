@@ -6,7 +6,7 @@ let hashRapido: string | undefined; // 1.000 iterações: só para acelerar os t
 let contador = 0;
 
 const TABELAS = [
-  "guarda_batch", "mutacoes_processadas", "audit_logs", "notificacoes", "revista_paginas", "revistas",
+  "guarda_batch", "mutacoes_processadas", "audit_logs", "notificacoes", "revista_paginas_dados", "revista_paginas", "revistas",
   "pedido_itens", "pedidos", "clientes", "movimentacoes_estoque", "lotes", "fornecedores", "produtos", "linhas",
   "marcas", "tentativas_login", "sessoes", "usuarios",
 ];

@@ -1,6 +1,6 @@
 # Especificação do backend — Estoque Tico e Tica · Perfumaria
 
-Reescrita do zero: Cloudflare Worker (TypeScript, Hono) + D1 (SQLite) + R2 (páginas das revistas). Clientes: app Expo (fila offline) e painel web.
+Reescrita do zero: Cloudflare Worker (TypeScript, Hono) + D1 (SQLite; páginas das revistas também no D1, ver 0002_revista_paginas_d1.sql — o R2 não é usado). Clientes: app Expo (fila offline) e painel web.
 Fonte: código antigo em `deliverables/app-estoque/original` (somente leitura). Este documento descreve o que o código antigo FAZ (não o que o Javadoc diz) e marca com **[DECISÃO]** onde o novo backend precisa escolher ou corrigir algo.
 
 Convenções de citação: `Arquivo.java:linha` = `backend/java/src/main/java/com/perfumaria/estoque/**/Arquivo.java`; `schema.sql` = `backend/db/schema.sql`; `001_schema.sql`/`002_revistas.sql` = `backend/db/postgres/`; `m/…` = `frontend/mobile/src/…`; `w/…` = `frontend/web/src/…`.
@@ -589,9 +589,9 @@ O antigo recebia parâmetros na **query string** (`m/services/api.js:197-210`) c
 | `GET /revistas/{id}/capa` | qualquer logado | — | `image/jpeg`; `Cache-Control: private, max-age=2592000, immutable`; `ETag` |
 | `GET /revistas/{id}/paginas/{n}` | qualquer logado | n ≥ 1 | idem; 404 se n < 1 ou inexistente |
 | `POST /revistas` | ADMIN, MANAGER | `{marcaId, titulo, totalPaginas}` (JSON; antigo era multipart com o PDF) | 201 `{id, status:'PROCESSANDO'}`; 400 título/marca/`totalPaginas > 200` |
-| `PUT /revistas/{id}/paginas/{n}` | ADMIN, MANAGER | corpo `image/jpeg` (n = 0 capa, 1..N) ≤ 1,5 MB | 204 |
+| `PUT /revistas/{id}/paginas/{n}` | ADMIN, MANAGER | corpo `image/jpeg`, `image/png` ou `image/webp` (n = 0 capa, 1..N) ≤ 1,8 MiB (D1: ~2 MB/linha) | 204; 400 tipo/conteúdo; 413 `PAGINA_GRANDE` |
 | `POST /revistas/{id}/finalizar` | ADMIN, MANAGER | — | 200 `RevistaResumo`; 409 se faltam páginas |
-| `DELETE /revistas/{id}` | ADMIN, MANAGER | — | 204; apaga objetos do R2; 404 |
+| `DELETE /revistas/{id}` | ADMIN, MANAGER | — | 204; apaga as páginas (CASCADE no D1); 404 |
 
 ### 4.8 Notificações e usuários
 

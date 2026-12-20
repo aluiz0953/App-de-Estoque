@@ -86,3 +86,7 @@ Saída local continua planejada por lote com validade (FEFO) e entrada por roman
 - Revistas continuam 100% locais (fora do escopo desta integração).
 - Sair sem internet com a fila vazia remove o token do aparelho, mas a sessão no servidor só expira com o tempo.
 - Dois aparelhos criando o mesmo cliente ao mesmo tempo podem duplicá-lo (`POST /api/clientes` não é idempotente).
+
+## Revistas no servidor (D1)
+
+O servidor já guarda as páginas das revistas no D1 (tabela `revista_paginas_dados`, migração `0002`; JPEG/PNG/WebP, até 1,8 MiB por página, `ETag`/`304`). O app **ainda mantém as revistas locais**; sincronizá-las com o servidor é trabalho futuro (o contrato HTTP não muda).
