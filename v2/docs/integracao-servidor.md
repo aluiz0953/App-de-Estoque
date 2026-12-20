@@ -1,0 +1,88 @@
+# Integração app ↔ servidor (login real + sincronização)
+
+Estado: implementado e testado contra a API local (`wrangler dev --local`). Não foi testado contra a API publicada (ainda não há usuário nela) nem em aparelho/emulador.
+
+## Como alternar demo / servidor
+
+| Situação | Modo |
+|---|---|
+| Build de produção (APK, `expo export`) sem variáveis | **Servidor real** |
+| `expo start` (`__DEV__`) | Demonstração (ana/gerente/operador/auditor, senha 1234) |
+| `EXPO_PUBLIC_DEMO=1` (qualquer build) | Demonstração (testes e capturas do Figma) |
+| `EXPO_PUBLIC_DEMO=0` | Servidor real mesmo em desenvolvimento |
+| `EXPO_PUBLIC_API_URL=http://127.0.0.1:8787` | Aponta para a API local (padrão: `https://estoque-tico-tica-api.aluiz0953.workers.dev`) |
+
+Regras do modo demo: `?estado=…`, `?perfil=…`, `?sync=offline`, `/telas`, o botão "Usar dados de demonstração" e a "sincronização simulada" só existem com `DEMO`. O banco local é separado (`tico-v2` na demo, `tico-srv-v1` no servidor), então os dois modos nunca se misturam. No modo real o papel vem sempre do servidor; nenhuma conta local concede acesso.
+
+Observação: o interruptor é de execução (`data/config.ts`). Os textos de demonstração continuam dentro do bundle, só ficam inalcançáveis (não há tree-shaking entre módulos no Metro).
+
+## Arquivos
+
+- `data/config.ts` — `API_URL`, `DEMO`.
+- `data/api.ts` — cliente HTTP único (puro, testável): `fetch` com timeout de 10 s, `X-Client: app`, `Authorization: Bearer`, `Idempotency-Key`, erros tipados (`ApiError.kind`: network, timeout, unauthorized, forbidden, notfound, conflict, invalid, ratelimit, server), 2 reenvios (rede/5xx/timeout) em GET e em gravações com chave.
+- `data/server.ts` — instância do cliente + token em memória + gancho de 401.
+- `data/token.ts` / `token.web.ts` — token no `expo-secure-store` (Keychain/Keystore); na web, `localStorage`. "Manter conectado" desligado = token só em memória.
+- `data/sync.ts` — lógica pura: `push`, `applyOutcome`, `pull`, `applyPull`, `discardAttention`.
+- `data/context.tsx` — sessão, `signIn`/`logout`, laço de sincronização, gravação serializada (`save`).
+- `data/storage.ts`, `sql.ts`, `database.web.ts` — `write(…, reset)` (esvazia tabelas antes de gravar), fila regravada quando encolhe/ganha marca de atenção, `reseed`.
+- `app/login.tsx`, `theme/controls.tsx` — mensagens e indicador.
+- `tests/sync.test.cjs` — 17 testes com fetch simulado.
+
+## Login
+
+`POST /api/auth/login {username,password,rememberMe}` com `X-Client: app` → `{token,user,role,id,fullName,expiresAt}`. Guarda: token (cofre), perfil + validade (`sessao-srv` no AsyncStorage). Ao abrir, a sessão só é restaurada se houver token e `expiresAt` futuro. Qualquer 401 (fora o login) limpa a sessão, avisa "Sessão expirada" e volta ao login **sem apagar os dados locais** (a fila continua).
+
+Troca de usuário: o id do último dono fica em `dono-srv`. Se outro usuário entra, o banco local é apagado e volta à semente (`reseed`), então nada da conta anterior fica. Sair da conta (`POST /api/auth/logout`) primeiro tenta enviar a fila; se sobrar lançamento pendente (sem internet), **não sai** e avisa, para não perder dado.
+
+Mensagens do login: 401 "Usuário ou senha incorretos", rede/timeout "Sem conexão com o servidor", offline "Sem internet. Conecte-se para entrar.", 429 "Muitas tentativas", e "Entrando…" enquanto envia.
+
+## Sincronização
+
+Quando roda (`runSync`, uma por vez; pedidos durante a execução reagendam uma nova): ao entrar, ao voltar o primeiro plano (`AppState`), quando a conexão volta, 0,8 s depois de um lançamento novo, e a cada 30 s enquanto houver falha. Nunca bloqueia a UI: a rede acontece fora do `save`; a trava de gravação só cobre a escrita local (o lançamento do usuário espera até 3 s se a sincronização estiver gravando).
+
+1. **Enviar** (`push`, só eventos sem marca de atenção, em ordem):
+   - `entrada`/`romaneio`/`retirar` → `POST /api/sync/mutacoes` (≤ 20 por chamada). Cada linha do romaneio é uma mutação, id estável `at-tipo-sku#i`, `ocorridoEm` = instante do lançamento. Estado `APLICADA`/`DUPLICADA` = feito; `CONFLITO` = atenção; `ERRO_TRANSITORIO` = para e tenta depois.
+   - `novo`/`pedido` → cliente por nome (`GET /api/clientes?search=`, senão `POST /api/clientes`) e `POST /api/pedidos` com `Idempotency-Key` estável; guarda o id do servidor no pedido (`sid`).
+   - `confirmar` → `PUT /api/pedidos/{sid}/confirmar` (com chave); `cancelar` → `PUT …/cancelar` (409 de transição já cancelada = feito).
+   - `editar` → `PUT /api/produtos/{id}` (preço, mínimo); `arquivar` → `PUT /api/produtos/{id}/archive`.
+   - Produto sem id do servidor: `GET /api/produtos/sku/{sku}` na hora.
+2. **Resultado** (`applyOutcome`): o que foi aceito sai da fila (fila regravada no SQLite/IndexedDB). O que o servidor recusou (409 estoque insuficiente, produto inexistente, 403) **fica na fila com `attention`** e a mensagem; não é reenviado e nada é perdido. O indicador mostra "Precisa de atenção", a folha lista o motivo e oferece "Descartar recusados" (só então saem).
+3. **Baixar** (`pull`, só se a fila de pendentes está vazia, para não apagar o que ainda não subiu; no máximo a cada 15 s por gatilho, 60 s sem gatilho, e sempre depois de enviar algo): `GET /api/produtos?incluirInativos=true`, `GET /api/estoque/lotes/{id}` só dos produtos com saldo (5 em paralelo), `GET /api/pedidos` (até 5×100), `GET /api/estoque/movimentacoes/historico` (até 3×100, para ao reconhecer um já conhecido). 403 em pedidos/movimentações (perfil) é ignorado.
+4. **Aplicar** (`applyPull`) numa única transação: reconcilia por SKU (SKU local de 60 caracteres casa com o do servidor cortado em 50); o servidor manda em nome, preço, custo, mínimo, marca, linha, arquivado e lotes; o `kind` da semente é preservado (o servidor não guarda volume); produtos novos entram no fim. Objetos sem mudança mantêm a mesma referência, então só linhas alteradas são regravadas. Pedidos e movimentações são trocados por inteiro (tabelas com `reset`); ficam no topo os pedidos sem `sid` e os movimentos otimistas de eventos ainda na fila. Se alguém lançou algo durante o download, o resultado é descartado e a sincronização refaz.
+
+Indicador (tela Hoje / folha de sincronização): "Sem conexão" (offline), "Sincronizando", "Precisa de atenção", "Falha ao sincronizar" (com "Tentar agora"), "Sincronizado".
+
+## Fluxo de erro
+
+| Resposta | O que o app faz |
+|---|---|
+| rede / timeout | para o envio, mantém a fila, tenta de novo (volta da conexão, 30 s) |
+| 5xx / 429 / `ERRO_TRANSITORIO` | idem, estado "Falha ao sincronizar" |
+| 401 | sessão expirada: login; dados e fila ficam |
+| 403 | evento vira atenção ("Seu perfil não permite"); no pull é ignorado |
+| 409 `ESTOQUE_INSUFICIENTE` e outros 4xx de regra | evento vira atenção, mensagem do servidor |
+| erro inesperado no código | nunca descarta: trata como transitório |
+
+## Regras de negócio mantidas
+
+Saída local continua planejada por lote com validade (FEFO) e entrada por romaneio; pedidos só mexem no estoque ao confirmar (no servidor também: `PUT /confirmar` dá a baixa); permissões por papel (local + servidor); "estoque baixo" só conta produto com mínimo definido (corrigido também o filtro "Estoque baixo", que contava todo produto zerado com mínimo 0).
+
+## Teste real (API local, 2026-12-18)
+
+`wrangler dev --local` com D1 em pasta temporária, `db:migrar`, `db:seed-real` e um admin de teste (senha inventada, fora do repositório). Script de ciclo usando os mesmos módulos do app: login com senha errada (401 tipado) → login → baixou 1.433 produtos (337 ms local) e reconciliou todos por SKU, sem duplicar → 2 entradas + 1 saída offline → `push` (3 aceitas, fila vazia) → saída de 50 com saldo 11 (atenção, evento mantido) → pedido criado + confirmado → `pull`: saldo 9 = 14 − 3 − 2, lotes, pedido e 4 movimentações visíveis → logout invalida o token. Conferido direto no D1: lotes 5 e 4, 4 movimentações, pedido `CONFIRMADO`. O processo do `wrangler dev` foi encerrado.
+
+## Limitações conhecidas
+
+- A ligação com a interface (login, indicador, Provider) foi verificada por tipos e por um build web de produção que abre o login real e mostra o erro de rede; não foi exercitada em emulador/aparelho.
+- **Web (resolvido na API, 2026-12-18):** a API agora responde CORS pelas origens da var `CORS_ORIGENS` (padrão `http://localhost:8081`, `http://127.0.0.1:8081`); ao publicar, inclua a origem real do app web nessa var. Sem credenciais (Bearer).
+- **FIFO x FEFO (resolvido na API, 2026-12-18):** `/api/sync/mutacoes` (saídas) e `PUT /pedidos/{id}/confirmar` baixam por FEFO por padrão (validade mais próxima; sem validade por último; desempate pela entrada); aceitam `estrategia: "FIFO"|"FEFO"` opcional. Os endpoints `/estoque/saida/fifo` e `/fefo` não mudaram.
+- Motivos "Uso interno" e "Brinde" viram `OUTRO` no servidor e "Pedido confirmado" volta como "Venda"; o histórico baixado não traz código de lote (`lots: []`).
+- O servidor não guarda o volume do produto (só `tipoProduto`/`fragrancia`): produtos novos vindos do servidor têm `kind` sem volume.
+- `produtos` não tem filtro incremental: cada baixada traz o catálogo inteiro (≈ 1.433 itens). Não há endpoint de lotes em massa: 1 chamada por produto com saldo.
+- **Lotes vencidos (resolvido na API, 2026-12-18):** `GET /estoque/lotes/{produtoId}` devolve `ATIVO` e `VENCIDO` com saldo > 0, com o campo `status`. O app deve filtrar por `status` ao somar o disponível (vencido nunca sai por FIFO/FEFO).
+- **AUDITOR (resolvido na API, 2026-12-18):** lê (só GET) marcas, linhas, produtos, lotes/disponibilidade/resumo, movimentações/histórico, pedidos e revistas; nenhuma escrita; 403 em usuários, clientes e sync.
+- Pedidos baixados: só as 500 mais recentes; movimentações: as 300 mais recentes por baixada (mantém até 500 no aparelho).
+- Se um romaneio de vários itens tem uma linha recusada, as outras já foram aplicadas; o evento inteiro fica em atenção.
+- Revistas continuam 100% locais (fora do escopo desta integração).
+- Sair sem internet com a fila vazia remove o token do aparelho, mas a sessão no servidor só expira com o tempo.
+- Dois aparelhos criando o mesmo cliente ao mesmo tempo podem duplicá-lo (`POST /api/clientes` não é idempotente).

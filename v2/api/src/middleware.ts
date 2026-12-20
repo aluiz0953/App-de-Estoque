@@ -90,6 +90,40 @@ export const exigir =
 export const LEITURA: Papel[] = ["ADMIN", "MANAGER", "OPERATOR"]; // catálogo, estoque, pedidos, clientes
 export const GESTAO: Papel[] = ["ADMIN", "MANAGER"];
 
+/** Como LEITURA, mas o AUDITOR também entra — só em GET/HEAD (nenhuma escrita). */
+export const leituraComAuditor: MiddlewareHandler<Ctx> = async (c, next) => {
+  const m = c.req.method;
+  const lista: Papel[] = m === "GET" || m === "HEAD" ? [...LEITURA, "AUDITOR"] : LEITURA;
+  if (!lista.includes(c.get("sessao").role)) throw new Erro(403, "SEM_PERMISSAO", "Sem permissão para esta ação");
+  await next();
+};
+
+const CORS_PADRAO = "http://localhost:8081,http://127.0.0.1:8081";
+
+/** CORS por lista (var CORS_ORIGENS). Preflight responde 204 antes de autenticação e rate limit. Sem credenciais (Bearer). */
+export const cors: MiddlewareHandler<Ctx> = async (c, next) => {
+  const origem = c.req.header("Origin");
+  const lista = (c.env.CORS_ORIGENS ?? CORS_PADRAO).split(",").map((o) => o.trim()).filter(Boolean);
+  const permitida = !!origem && lista.includes(origem);
+  if (c.req.method === "OPTIONS") {
+    const h = new Headers();
+    if (permitida) {
+      h.set("Access-Control-Allow-Origin", origem!);
+      h.set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+      h.set("Access-Control-Allow-Headers", "Authorization,Content-Type,Idempotency-Key,X-Client,X-Requested-With");
+      h.set("Access-Control-Max-Age", "86400");
+    }
+    h.append("Vary", "Origin");
+    return new Response(null, { status: 204, headers: h });
+  }
+  await next();
+  c.res.headers.append("Vary", "Origin");
+  if (permitida) {
+    c.res.headers.set("Access-Control-Allow-Origin", origem!);
+    c.res.headers.set("Access-Control-Expose-Headers", "Idempotency-Replayed,Retry-After");
+  }
+};
+
 const AUDITADO = /^\/api\/(auth\/login|estoque|produtos|usuarios)/;
 
 /** Auditoria: só login e métodos que alteram. Gravada depois da resposta (waitUntil). */

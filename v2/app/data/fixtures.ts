@@ -13,6 +13,7 @@ export type Product = {
   lots: Lot[];
   shape: number;
   archived?: boolean;
+  sid?: number; // id no servidor (preenchido ao sincronizar)
   placeholderPrice?: boolean;
   costUnknown?: boolean;
 };
@@ -34,6 +35,7 @@ export type Order = {
   customer: string;
   items: Line[];
   status: "Pendente" | "Confirmado" | "Cancelado";
+  sid?: number; // id no servidor (o id local é o instante da criação)
 };
 export function day(offset = 0, base = new Date()) {
   const d = new Date(base);

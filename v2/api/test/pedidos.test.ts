@@ -21,7 +21,7 @@ describe("pedidos", () => {
     expect((await qtds(p))[0].quantidade).toBe(10);
   });
 
-  it("confirmar baixa estoque por FIFO (itens repetidos somados) e vira CONFIRMADO", async () => {
+  it("confirmar baixa estoque por FEFO (padrão; validade igual desempata pela entrada) (itens repetidos somados) e vira CONFIRMADO", async () => {
     const { token, id: uid } = await tokenDe("OPERATOR");
     const p = await criarProduto();
     await criarLote(p, { quantidade: 3, validade: "2030-01-01", criadoEm: "2026-01-01T00:00:00.000Z" }, uid);
@@ -32,7 +32,7 @@ describe("pedidos", () => {
     expect(r.json.status).toBe("CONFIRMADO");
     expect((await qtds(p)).map((l) => l.quantidade)).toEqual([0, 3]);
     const hist = await req(token, "GET", "/estoque/movimentacoes/historico");
-    expect(hist.json.content[0]).toMatchObject({ motivo: "VENDA", estrategia: "FIFO", quantidade: 5 });
+    expect(hist.json.content[0]).toMatchObject({ motivo: "VENDA", estrategia: "FEFO", quantidade: 5 });
     // confirmar de novo: 409, sem nova baixa
     expect((await req(token, "PUT", `/pedidos/${ped.id}/confirmar`)).status).toBe(409);
     expect((await qtds(p)).map((l) => l.quantidade)).toEqual([0, 3]);

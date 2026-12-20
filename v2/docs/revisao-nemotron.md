@@ -55,3 +55,15 @@
 | Cookies `__Host-` em `*.workers.dev` | Alta | Não funciona; use domínio próprio ou `__Secure-`. |
 | PBKDF2 em loop de retry | Média | 300–450 ms CPU → timeout. Ver PBKDF2. |
 | R2 PUT direto do cliente sem CORS | Baixa | Configurar CORS no bucket. |
+
+---
+
+## 2026-12-18 — revisão do diff: FEFO por padrão (sync + confirmar pedido) e leitura do AUDITOR
+
+**Resultado: o Nemotron Ultra não respondeu.** Três tentativas (prompt completo, compacto e mínimo, sem segredos) terminaram em `fetch failed`, o mesmo erro da primeira revisão com prompts longos. Nenhuma sugestão foi recebida nem aplicada. Repetir quando o serviço voltar, colando o diff dos itens abaixo.
+
+Autorrevisão feita no lugar (pontos para o Nemotron confirmar depois):
+- Mesma `Idempotency-Key` com estratégia diferente: o caminho e o hash mudam, então vira 422 (comportamento correto, coberto pelo desenho de `comIdem`).
+- FEFO e `db.batch`: a ordem só muda o `ORDER BY`; o `UPDATE ... WHERE quantidade = lida AND status = 'ATIVO'` e a guarda `CHECK` seguem iguais, então tudo-ou-nada e a corrida entre duas saídas não mudaram (testes de concorrência e de 409 sem gravar passam).
+- Permissão do AUDITOR: o middleware só abre GET/HEAD; POST/PUT/DELETE continuam em `LEITURA`/`GESTAO`. `clientes`, `usuarios` e `sync` continuam sem AUDITOR (testado).
+- **Pendência real:** lote `ATIVO` com validade já passada (entre a virada do dia e o Cron das 07:00) ainda pode sair por FEFO/FIFO, porque a elegibilidade é por `status`, não por data. `disponibilidade` já ignora esse lote. Não mudei, para não alterar o que conta como saldo de saída; decidir com o dono.

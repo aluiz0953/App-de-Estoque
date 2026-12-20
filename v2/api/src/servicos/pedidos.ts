@@ -1,6 +1,6 @@
 import { conflito, ehObjeto, inteiro, invalido, naoEncontrado, oneOf, texto } from "../lib/erros";
 import { agoraIso } from "../lib/tempo";
-import { ehFalhaDeGuarda, esperar, limparGuarda, montarSaida } from "./estoque";
+import { type Estrategia, ehFalhaDeGuarda, esperar, limparGuarda, montarSaida } from "./estoque";
 import { stmtIdem, type Idem, type Resultado } from "./idem";
 
 const SQL_PEDIDO = `SELECT pe.*, c.nome AS c_nome, c.email AS c_email, c.telefone AS c_tel, c.endereco AS c_end, c.is_active AS c_active,
@@ -114,7 +114,7 @@ export async function criarPedido(db: D1Database, usuarioId: number, b: unknown,
   return { status: 201, body: await carregarPedido(db, r[0].meta.last_row_id as number), idemGravada: !!idem };
 }
 
-export async function confirmarPedido(db: D1Database, usuarioId: number, id: number, idem?: Idem): Promise<Resultado> {
+export async function confirmarPedido(db: D1Database, usuarioId: number, id: number, idem?: Idem, estrategia: Estrategia = "FEFO"): Promise<Resultado> {
   for (let tentativa = 1; tentativa <= 3; tentativa++) {
     const ped = await db.prepare("SELECT status FROM pedidos WHERE id = ?").bind(id).first<{ status: string }>();
     if (!ped) throw naoEncontrado("Pedido não encontrado");
@@ -138,7 +138,7 @@ export async function confirmarPedido(db: D1Database, usuarioId: number, id: num
         produtoId: it.produto_id,
         quantidade: it.qtd,
         motivo: "VENDA",
-        estrategia: "FIFO",
+        estrategia,
         ocorrido: null,
       });
       if (!plano.ok) throw conflito("ESTOQUE_INSUFICIENTE", `Estoque insuficiente para: ${it.nome}`, { disponivel: plano.disponivel });

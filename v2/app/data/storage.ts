@@ -25,6 +25,8 @@ export interface Database {
     clearQueue?: boolean,
     deleted?: number[],
     initialize?: boolean,
+    // Tabelas esvaziadas antes de gravar o lote (sincronização: lista completa vinda do servidor).
+    reset?: Table[],
   ): Promise<void>;
 }
 export function migrate(
@@ -83,8 +85,14 @@ function row(
 ) {
   return { id: String(id), pos, sku, at, body: JSON.stringify(value) };
 }
+// A fila só cresce ao lançar; ao sincronizar ela encolhe ou ganha marcas de atenção: aí é regravada inteira.
+export const queueRewritten = (next: Store, old?: Store) =>
+  !!old &&
+  (next.queue.length < old.queue.length ||
+    next.queue.some((e, i) => i < old.queue.length && e !== old.queue[i]));
 // Movements and new orders are prepended. Negative positions preserve the order of a multi-line receipt.
-export function delta(next: Store, old?: Store): Batch {
+// `reset`: tabelas gravadas por inteiro (use junto com write(..., reset)).
+export function delta(next: Store, old?: Store, reset: Table[] = []): Batch {
   const batch: Batch = {};
   if (old?.products !== next.products) {
     const changed: RecordRow[] = [];
@@ -93,7 +101,9 @@ export function delta(next: Store, old?: Store): Batch {
     });
     if (changed.length) batch.products = changed;
   }
-  if (old?.orders !== next.orders) {
+  if (reset.includes("orders"))
+    batch.orders = next.orders.map((o, i) => row(o.id, i - next.orders.length, o));
+  else if (old?.orders !== next.orders) {
     const offset = next.orders.length - (old?.orders.length ?? 0);
     batch.orders = next.orders.flatMap((o, i) =>
       old?.orders[i - offset] === o
@@ -102,13 +112,17 @@ export function delta(next: Store, old?: Store): Batch {
     );
   }
   const count = next.movements.length - (old?.movements.length ?? 0);
-  if (count)
+  if (reset.includes("movements"))
+    batch.movements = next.movements.map((m, i) =>
+      row(movementId(m), i - next.movements.length, m, m.sku, m.at),
+    );
+  else if (count)
     batch.movements = next.movements
       .slice(0, count)
       .map((m, i) =>
         row(movementId(m), i - next.movements.length, m, m.sku, m.at),
       );
-  const start = old?.queue.length ?? 0;
+  const start = queueRewritten(next, old) ? 0 : (old?.queue.length ?? 0);
   if (next.queue.length > start)
     batch.queue = next.queue
       .slice(start)
@@ -152,4 +166,14 @@ export async function hydrate(db: Database, seed: () => Promise<Data>) {
     true,
   );
   return data;
+}
+// Troca de conta: apaga tudo e volta ao catálogo de semente (o estoque real vem do servidor depois).
+export async function reseed(db: Database, data: Data) {
+  await db.write(
+    { ...delta(data), ...catalogDelta(data.catalogs) },
+    true,
+    [],
+    false,
+    [...tables],
+  );
 }

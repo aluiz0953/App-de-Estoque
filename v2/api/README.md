@@ -30,7 +30,7 @@ Cobertura: saída FIFO/FEFO multilote e 409 sem gravar nada, corrida de duas sa�
 
 ## Como funciona (resumo)
 
-- **Estoque tudo-ou-nada.** Saída lê os lotes `ATIVO` na ordem FIFO/FEFO, monta o plano e grava num único `db.batch`. Cada `UPDATE` exige `quantidade` lida e `status='ATIVO'`; logo depois entra uma guarda (`guarda_batch`, com `CHECK(ok=1)`) que aborta o lote inteiro se o `UPDATE` não alterou 1 linha. Relê e tenta de novo até 3 vezes; senão 409 `CONFLITO_CONCORRENCIA`.
+- **Estoque tudo-ou-nada.** Saída lê os lotes `ATIVO` na ordem FIFO/FEFO (FEFO por padrão em sync e confirmar pedido), monta o plano e grava num único `db.batch`. Cada `UPDATE` exige `quantidade` lida e `status='ATIVO'`; logo depois entra uma guarda (`guarda_batch`, com `CHECK(ok=1)`) que aborta o lote inteiro se o `UPDATE` não alterou 1 linha. Relê e tenta de novo até 3 vezes; senão 409 `CONFLITO_CONCORRENCIA`.
 - **Idempotência.** `Idempotency-Key` em `entrada`, `saida/*`, `POST /pedidos` e `PUT /pedidos/{id}/confirmar` (a linha de `mutacoes_processadas` vai no mesmo batch dos efeitos). Outros métodos ignoram o cabeçalho. `POST /sync/mutacoes` aceita até **20** mutações por chamada.
 - **Cron (UTC)** — `0 10 * * *` rotina (vence lotes, gera notificações, 07:00 BRT), `30 10 * * *` e-mail (07:30 BRT), `0 6 * * *` limpeza (03:00 BRT). "Hoje" = dia em `America/Sao_Paulo`, calculado no Worker.
 - **Auditoria** só de login e métodos que alteram (`/estoque`, `/produtos`, `/usuarios`), via `waitUntil`.
@@ -45,6 +45,7 @@ Cobertura: saída FIFO/FEFO multilote e 409 sem gravar nada, corrida de duas sa�
 | `EMAIL_API_URL` | `vars` (opcional) | padrão `https://api.resend.com/emails` |
 | `TZ_NEGOCIO` | `vars` | `America/Sao_Paulo` (informativo; o código usa esse fuso) |
 | `AMBIENTE` | `vars` | `local` só em desenvolvimento |
+| `CORS_ORIGENS` | `vars` | origens do app web, separadas por vírgula (padrão `http://localhost:8081,http://127.0.0.1:8081`); só o que estiver na lista recebe CORS. Inclua a origem publicada ao fazer o deploy |
 | `DB`, `REVISTAS` | bindings | D1 e R2 |
 | `RL_GERAL`, `RL_LOGIN` | bindings (opcionais) | Rate Limiting: 300/min geral e 10/min no login por IP. Declare em `wrangler.jsonc` (`ratelimits`) ao publicar |
 
@@ -75,10 +76,10 @@ O padrão da spec foi adotado em todas; trocar é mudança pequena.
 | # | Pergunta | Padrão implementado |
 |---|---|---|
 | D-1 | OPERATOR pode ver produtos/marcas/linhas? | Sim (necessário para entrada, saída e pedido). |
-| D-2 | AUDITOR vê histórico/relatórios de movimentação? | Não (só notificações e revistas). |
+| D-2 | AUDITOR vê histórico/relatórios de movimentação? | Sim, só leitura (GET) de catálogo, estoque, pedidos, histórico e revistas; sem escrita, usuários ou clientes (revisto 2026-12-18). |
 | D-3 | Escala única de margem? | Endpoint: Baixa < 20 / Média 20–40 / Alta > 40; a web mostra Excelente/Boa/Regular/Baixa sobre o mesmo `margemLucroPercentual`. |
 | D-4 | Reaproveitar bcrypt ou definir senha nova? | Senha nova definida pelo ADMIN (nenhum bcrypt entra no Worker). |
-| D-5 | Saída padrão FIFO ou FEFO? | FIFO (como o app faz); FEFO disponível em `/estoque/saida/fefo`. |
+| D-5 | Saída padrão FIFO ou FEFO? | **FEFO** em `/sync/mutacoes` e confirmar pedido, por pedido do app (validade mais próxima; sem validade por último; desempate pela entrada); `estrategia: "FIFO"\|"FEFO"` opcional no corpo. `/estoque/saida/fifo` e `/fefo` inalterados. |
 | D-6 | Provedor/remetente do e-mail e domínio SPF/DKIM | A definir; sem `EMAIL_API_KEY` o job gera notificações mas não envia. |
 | D-7 | Gravar GET na auditoria? | Não (só gravações e login). |
 | D-8 | Revistas: reenviar PDFs ou exportar imagens? | Reenviar. |

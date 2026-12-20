@@ -47,10 +47,11 @@ CREATE INDEX IF NOT EXISTS queue_date ON queue(at);`);
       }
       return result;
     },
-    write(batch, clearQueue, deleted, initialize) {
+    write(batch, clearQueue, deleted, initialize, reset) {
       const task = pending.then(() =>
         db.withTransactionAsync(async () => {
           if (initialize) await db.runAsync("INSERT INTO meta VALUES (1)");
+          for (const t of reset ?? []) await db.runAsync("DELETE FROM " + t);
           if (clearQueue) await db.runAsync("DELETE FROM queue");
           for (const id of deleted ?? [])
             await db.runAsync("DELETE FROM catalogs WHERE id=?", String(id));

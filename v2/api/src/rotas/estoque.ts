@@ -2,14 +2,14 @@ import { Hono } from "hono";
 import { dataIso, inteiro, oneOf } from "../lib/erros";
 import { idemDe, id, lerCorpo, responder } from "../lib/http";
 import { hojeSP, inicioDiaUtc, somaDias } from "../lib/tempo";
-import { LEITURA, autenticar, exigir } from "../middleware";
+import { autenticar, leituraComAuditor } from "../middleware";
 import { comIdem } from "../servicos/idem";
 import { disponibilidade, entrada, historico, lotesAtivos, movimentacoesRecentes, resumo, saida } from "../servicos/estoque";
 import { processarVencimentos } from "../servicos/notificacoes";
 import type { Ctx } from "../tipos";
 
 export const estoque = new Hono<Ctx>();
-estoque.use("*", autenticar, exigir(...LEITURA));
+estoque.use("*", autenticar, leituraComAuditor);
 
 estoque.post("/entrada", async (c) => {
   const { raw, dados } = await lerCorpo(c);

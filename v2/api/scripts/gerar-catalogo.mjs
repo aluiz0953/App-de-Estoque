@@ -19,13 +19,17 @@ const sql = [
   marcas.map((b) => `  (${q(b)}, 1, '${agora}', '${agora}')`).join(",\n") + ";",
   "INSERT OR IGNORE INTO linhas (marca_id, nome, is_active, created_at, updated_at) VALUES",
   linhas.map((p) => `  (${marca(p.brand)}, ${q(p.line)}, 1, '${agora}', '${agora}')`).join(",\n") + ";",
-  "INSERT OR IGNORE INTO produtos (linha_id, sku, nome, barcode_ean13, preco_custo_centavos, preco_venda_centavos, tipo_produto, fragrancia, estoque_minimo, is_active, created_at, updated_at) VALUES",
-  products
-    .map(
-      (p) =>
-        `  (${linha(p)}, ${q(p.sku)}, ${q(p.name)}, ${q(p.ean13)}, ${centavos(p.cost)}, ${centavos(p.price)}, ${q(p.type)}, ${q(p.fragrance)}, ${p.min}, ${p.archived ? 0 : 1}, '${agora}', '${agora}')`,
-    )
-    .join(",\n") + ";",
+  // Blocos de 40 linhas: um INSERT único estoura o limite de tamanho de statement do D1 (SQLITE_TOOBIG).
+  ...Array.from({ length: Math.ceil(products.length / 40) }, (_, i) =>
+    "INSERT OR IGNORE INTO produtos (linha_id, sku, nome, barcode_ean13, preco_custo_centavos, preco_venda_centavos, tipo_produto, fragrancia, estoque_minimo, is_active, created_at, updated_at) VALUES\n" +
+    products
+      .slice(i * 40, i * 40 + 40)
+      .map(
+        (p) =>
+          `  (${linha(p)}, ${q(p.sku)}, ${q(p.name)}, ${q(p.ean13)}, ${centavos(p.cost)}, ${centavos(p.price)}, ${q(p.type && p.type.slice(0, 50))}, ${q(p.fragrance)}, ${p.min}, ${p.archived ? 0 : 1}, '${agora}', '${agora}')`,
+      )
+      .join(",\n") + ";",
+  ),
   "",
 ].join("\n");
 writeFileSync(saida, sql);

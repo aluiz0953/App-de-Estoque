@@ -34,7 +34,7 @@ export function matches(p: Product, i: number) {
     case 2:
       return ordered(p).some(soon);
     case 3:
-      return available(p) <= p.min;
+      return p.min > 0 && available(p) <= p.min; // sem mínimo definido, não é "baixo"
     case 4:
       return available(p) === 0;
     case 5:
@@ -106,7 +106,8 @@ export type Action =
   | { type: "confirmar" | "cancelar"; id: number }
   | { type: "editar"; price: number; min: number }
   | { type: "arquivar" };
-export type Event = { action: Action; sku: string; at: number; by: string };
+// `attention`: o servidor recusou (ex.: estoque insuficiente). Fica na fila, sem perder dado, até alguém descartar.
+export type Event = { action: Action; sku: string; at: number; by: string; attention?: string };
 export type Store = {
   products: Product[];
   movements: Movement[];

@@ -10,11 +10,14 @@ import UserRound from "lucide-react-native/icons/user-round";
 import ArrowRight from "lucide-react-native/icons/arrow-right";
 import { Page, T, Input, Button, Tap, s, r, ui, useColors } from "@/theme/ui";
 import { Garden } from "@/theme/art";
-import { useSession } from "@/data/context";
+import { useSession, useNetwork } from "@/data/context";
 import { accounts } from "@/data/fixtures";
+import { DEMO } from "@/data/config";
+import { ApiError } from "@/data/api";
 export default function Login() {
   const c = useColors(),
-    { login } = useSession(),
+    { login, signIn } = useSession(),
+    { offline } = useNetwork(),
     { estado } = useLocalSearchParams();
   const [name, setName] = useState(""),
     [password, setPassword] = useState(""),
@@ -30,18 +33,38 @@ export default function Login() {
   async function enter() {
     if (busy) return;
     const id = name.toLowerCase().trim();
-    if (!Object.hasOwn(accounts, id) || password !== "1234") {
+    if (!DEMO && (!id || !password)) {
+      setError("Informe usuário e senha.");
+      return;
+    }
+    if (DEMO && (!Object.hasOwn(accounts, id) || password !== "1234")) {
       setError(
         "Usuário ou senha incorretos. Confira os dados e tente de novo.",
       );
       return;
     }
+    if (!DEMO && offline) {
+      setError("Sem internet. Conecte-se para entrar.");
+      return;
+    }
+    setError("");
     setBusy(true);
     try {
-      await login(id, remember);
+      if (DEMO) await login(id, remember);
+      else await signIn(name, password, remember);
       router.replace("/hoje");
-    } catch {
-      setError("Não foi possível salvar a sessão. Tente de novo.");
+    } catch (e) {
+      setError(
+        DEMO || !(e instanceof ApiError)
+          ? "Não foi possível salvar a sessão. Tente de novo."
+          : e.kind === "unauthorized"
+            ? "Usuário ou senha incorretos. Confira os dados e tente de novo."
+            : e.kind === "network" || e.kind === "timeout"
+              ? "Sem conexão com o servidor. Confira a internet e tente de novo."
+              : e.kind === "ratelimit"
+                ? "Muitas tentativas. Aguarde alguns minutos e tente de novo."
+                : e.message,
+      );
     } finally {
       setBusy(false);
     }
@@ -122,6 +145,11 @@ export default function Login() {
               {error}
             </T>
           )}
+          {busy && !DEMO && (
+            <T v="meta" color={c.secondary}>
+              Entrando…
+            </T>
+          )}
           <Reveal busy={busy}>
             {busy ? (
               <ButtonGhost />
@@ -134,19 +162,21 @@ export default function Login() {
               />
             )}
           </Reveal>
-          <Tap
-            label="Preencher dados de demonstração"
-            style={[ui.center, { borderRadius: r.button }]}
-            onPress={() => {
-              setName("ana");
-              setPassword("1234");
-              setError("");
-            }}
-          >
-            <T v="label" color={c.accent}>
-              Usar dados de demonstração
-            </T>
-          </Tap>
+          {DEMO && (
+            <Tap
+              label="Preencher dados de demonstração"
+              style={[ui.center, { borderRadius: r.button }]}
+              onPress={() => {
+                setName("ana");
+                setPassword("1234");
+                setError("");
+              }}
+            >
+              <T v="label" color={c.accent}>
+                Usar dados de demonstração
+              </T>
+            </Tap>
+          )}
         </View>
       </View>
     </Page>

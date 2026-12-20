@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { Erro, conflito, ehObjeto, inteiro, invalido, naoEncontrado, texto } from "../lib/erros";
 import { id, lerCorpo, mapaUnico } from "../lib/http";
 import { agoraIso } from "../lib/tempo";
-import { GESTAO, LEITURA, autenticar, exigir } from "../middleware";
+import { GESTAO, LEITURA, autenticar, exigir, leituraComAuditor } from "../middleware";
 import { categoriaMargem, consultarProdutos, margemPercentual, produtoPorId } from "../servicos/catalogo";
 import type { Ctx } from "../tipos";
 
@@ -14,7 +14,7 @@ const unico = {
 
 // ------------------------------------------------------------------ produtos
 export const produtos = new Hono<Ctx>();
-produtos.use("*", autenticar, exigir(...LEITURA));
+produtos.use("*", autenticar, leituraComAuditor);
 
 produtos.get("/", async (c) => {
   const q = c.req.query();
@@ -150,7 +150,7 @@ produtos.delete("/:id", exigir(...GESTAO), async (c) => {
 
 // ------------------------------------------------------------------ marcas
 export const marcas = new Hono<Ctx>();
-marcas.use("*", autenticar, exigir(...LEITURA));
+marcas.use("*", autenticar, leituraComAuditor);
 
 const paraMarca = (r: Record<string, any>) => ({
   id: r.id,
@@ -229,7 +229,7 @@ marcas.put("/:id/resync-archive", exigir(...GESTAO), async (c) => {
 
 // ------------------------------------------------------------------ linhas
 export const linhas = new Hono<Ctx>();
-linhas.use("*", autenticar, exigir(...LEITURA));
+linhas.use("*", autenticar, leituraComAuditor);
 
 const SQL_LINHA = "SELECT l.id, l.nome, l.is_active, m.id AS marca_id, m.nome AS marca_nome FROM linhas l JOIN marcas m ON m.id = l.marca_id";
 const paraLinha = (r: Record<string, any>) => ({ id: r.id, nome: r.nome, active: !!r.is_active, marca: { id: r.marca_id, nome: r.marca_nome } });

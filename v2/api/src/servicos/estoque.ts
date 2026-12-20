@@ -1,10 +1,13 @@
 import { conflito, dataIso, ehObjeto, inteiro, invalido, naoEncontrado, oneOf, texto } from "../lib/erros";
-import { agoraIso } from "../lib/tempo";
+import { agoraIso, hojeSP } from "../lib/tempo";
 import { stmtIdem, type Idem, type Resultado } from "./idem";
 
 export const MOTIVOS_ENTRADA = ["COMPRA_RECEBIDA", "ESTOQUE_INICIAL", "DEVOLUCAO", "OUTRO"] as const;
 export const MOTIVOS_SAIDA = ["VENDA", "DEVOLUCAO", "DANIFICADO", "VENCIDO", "PERDA", "CORRECAO_CONTAGEM", "OUTRO"] as const;
 export type Estrategia = "FIFO" | "FEFO";
+export const ESTRATEGIAS = ["FIFO", "FEFO"] as const;
+/** Padrão dos fluxos do app (sync e confirmar pedido): validade mais próxima primeiro. */
+export const estrategiaDe = (v: unknown): Estrategia => (v == null ? "FEFO" : oneOf(v, ESTRATEGIAS, "estrategia"));
 
 /** Hora do aparelho (informativa): aceita de 30 dias atrás até agora, senão ignora. */
 export function normalizarOcorrido(v: unknown): string | null {
@@ -54,9 +57,10 @@ export async function carregarLote(db: D1Database, id: number) {
   return r ? paraLote(r) : null;
 }
 
+/** Lotes ATIVO e VENCIDO com saldo (o app mostra "Vencidos"); só ATIVO sai por FIFO/FEFO. */
 export async function lotesAtivos(db: D1Database, produtoId: number) {
   const { results } = await db
-    .prepare(`${SQL_LOTE} WHERE l.produto_id = ? AND l.status = 'ATIVO' ORDER BY l.data_validade ASC, l.id ASC`)
+    .prepare(`${SQL_LOTE} WHERE l.produto_id = ? AND (l.status = 'ATIVO' OR (l.status = 'VENCIDO' AND l.quantidade > 0)) ORDER BY l.data_validade ASC, l.id ASC`)
     .bind(produtoId)
     .all();
   return results.map(paraLote);
@@ -117,10 +121,18 @@ export async function montarSaida(
   usuarioId: number,
   p: { produtoId: number; quantidade: number; motivo: string; estrategia: Estrategia; ocorrido: string | null },
 ): Promise<Plano> {
-  const ordem = p.estrategia === "FIFO" ? "criado_em ASC, id ASC" : "data_validade ASC, id ASC";
+  // FEFO: validade mais próxima; sem validade por último; desempate pela entrada
+  const ordem =
+    p.estrategia === "FIFO"
+      ? "criado_em ASC, id ASC"
+      : "(data_validade IS NULL OR data_validade = '') ASC, data_validade ASC, criado_em ASC, id ASC";
   const { results } = await db
-    .prepare(`SELECT id, quantidade FROM lotes WHERE produto_id = ? AND status = 'ATIVO' AND quantidade > 0 ORDER BY ${ordem}`)
-    .bind(p.produtoId)
+    // Mesmo critério do Cron (validade <= hoje = vencido): lote vencido não sai entre a virada do dia e o job das 07:00.
+    .prepare(
+      `SELECT id, quantidade FROM lotes WHERE produto_id = ? AND status = 'ATIVO' AND quantidade > 0
+         AND (data_validade IS NULL OR data_validade = '' OR data_validade > ?) ORDER BY ${ordem}`,
+    )
+    .bind(p.produtoId, hojeSP())
     .all<{ id: number; quantidade: number }>();
   const disponivel = results.reduce((s, l) => s + l.quantidade, 0);
   if (disponivel < p.quantidade) return { ok: false, disponivel };

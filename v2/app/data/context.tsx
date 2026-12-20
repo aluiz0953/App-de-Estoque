@@ -2,7 +2,7 @@ import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 import React, { useContext, useMemo, useState, useEffect, useRef } from "react";
 import Storage from "@react-native-async-storage/async-storage";
 import { useNetInfo } from "@react-native-community/netinfo";
-import { useGlobalSearchParams, usePathname } from "expo-router";
+import { router, useGlobalSearchParams, usePathname } from "expo-router";
 import {
   type Product,
   movements,
@@ -13,7 +13,7 @@ import {
 } from "./fixtures";
 import { change, type Action, type Store } from "./inventory";
 import { Opening, Presence, Toast, motion, State, ui } from "@/theme/ui";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import * as Haptics from "expo-haptics";
 import { revistas, excluir, type Revista } from "./revistas";
 const products: Product[] = [];
@@ -25,8 +25,35 @@ import {
   migrate,
   delta,
   catalogDelta,
+  queueRewritten,
+  reseed,
   type Database,
+  type Table,
 } from "./storage";
+import { DEMO } from "./config";
+import { api, setToken, onUnauthorized } from "./server";
+import { ApiError } from "./api";
+import { readToken, saveToken, clearToken } from "./token";
+import {
+  push,
+  pull,
+  applyOutcome,
+  applyPull,
+  discardAttention,
+  pendingOf,
+  eventKey,
+  isServerMovement,
+} from "./sync";
+type Remote = {
+  id: number;
+  user: string;
+  role: Role;
+  fullName: string;
+  expiresAt: string;
+  remember: boolean;
+};
+type SyncState = "idle" | "syncing" | "error";
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 import * as SplashScreen from "expo-splash-screen";
 function useStore(stressMode: boolean) {
   const database = useRef<Database | null>(null);
@@ -40,6 +67,10 @@ function useStore(stressMode: boolean) {
     [message, toast] = useState(""),
     [today, setDay] = useState(() => day());
   const [success, confirmSave] = useState(0);
+  const [remote, setRemote] = useState<Remote | null>(null);
+  const remoteRef = useRef(remote);
+  remoteRef.current = remote;
+  const [syncState, setSyncState] = useState<SyncState>("idle");
   const sequence = useRef(0);
   const { sync, perfil } = useGlobalSearchParams();
   const net = useNetInfo();
@@ -56,25 +87,44 @@ function useStore(stressMode: boolean) {
     };
   }, []);
   const offline =
-    sync === "offline" ||
+    (DEMO && sync === "offline") ||
     (Platform.OS === "web"
       ? !online
       : net.isConnected === false || net.isInternetReachable === false);
-  const role: Role =
-    perfil === "auditor"
+  const role: Role = !DEMO
+    ? (remote?.role ?? "AUDITOR") // sem sessão no servidor: o mínimo
+    : perfil === "auditor"
       ? "AUDITOR"
       : perfil === "operador" && !account
         ? "OPERATOR"
         : (accounts[account] ?? "ADMIN");
+  const offlineRef = useRef(offline);
+  offlineRef.current = offline;
   const lock = useRef(false);
+  // Sessão do servidor: token no cofre do aparelho + perfil guardado ao entrar. Expirada = volta ao login.
+  async function restore(): Promise<Remote | null> {
+    try {
+      const [raw, token] = await Promise.all([Storage.getItem("sessao-srv"), readToken()]);
+      const s: Remote | null = raw ? JSON.parse(raw) : null;
+      if (!s || !token || !(Date.parse(s.expiresAt) > Date.now())) return null;
+      setToken(token);
+      return s;
+    } catch {
+      return null;
+    }
+  }
   async function load() {
     fail(false);
     try {
-      const db = await open(stressMode ? "tico-stress-v3" : "tico-v2");
+      const session = DEMO ? Promise.resolve(null) : restore();
+      const db = await open(
+        stressMode ? "tico-stress-v3" : DEMO ? "tico-v2" : "tico-srv-v1",
+      );
       database.current = db;
       const { catalogs, ...data } = await hydrate(db, async () => {
         const { products } = await import("./seed");
         if (stressMode) return (await import("./stress")).stress(products);
+        if (!DEMO) return migrate(null, null, products);
         const [saved, magazines] = await Promise.all([
           Storage.getItem(key),
           Storage.getItem(catalogKey),
@@ -84,7 +134,12 @@ function useStore(stressMode: boolean) {
       current.current = data;
       set(data);
       setCatalogs((latest.current = catalogs));
-      user((await Storage.getItem("sessao")) || "");
+      if (DEMO) user((await Storage.getItem("sessao")) || "");
+      else {
+        const s = await session;
+        setRemote(s);
+        user(s?.user ?? "");
+      }
       loaded(true);
     } catch {
       fail(true);
@@ -104,26 +159,45 @@ function useStore(stressMode: boolean) {
       return () => clearTimeout(id);
     }
   }, [message, success]);
-  async function save(next: Store) {
+  const lockBy = useRef<"user" | "sync">("user");
+  // `make` roda já com a trava, sobre o estado mais recente: lançamentos e sincronização não se atropelam.
+  // O lançamento do usuário espera a gravação da sincronização (curta); a dupla toque continua barrada.
+  async function save(
+    make: Store | ((cur: Store) => Store | null),
+    o: { reset?: Table[]; by?: "user" | "sync" } = {},
+  ) {
+    const by = o.by ?? "user";
+    if (lock.current && (by === "sync" || lockBy.current === "sync"))
+      for (let i = 0; i < 150 && lock.current; i++) await sleep(20);
     if (lock.current) throw Error("Aguarde o lançamento anterior.");
     lock.current = true;
+    lockBy.current = by;
     try {
-      await database.current!.write(
-        delta(next, current.current),
-        next.queue.length === 0,
-      );
+      const cur = current.current;
+      const next = typeof make === "function" ? make(cur) : make;
+      if (!next || next === cur) return cur;
+      try {
+        await database.current!.write(
+          delta(next, cur, o.reset),
+          next.queue.length === 0 || queueRewritten(next, cur),
+          [],
+          false,
+          o.reset,
+        );
+      } catch {
+        throw Error(
+          "Não foi possível salvar neste aparelho. Confira o espaço livre.",
+        );
+      }
       current.current = next;
       set(next);
-    } catch {
-      throw Error(
-        "Não foi possível salvar neste aparelho. Confira o espaço livre.",
-      );
+      return next;
     } finally {
       lock.current = false;
     }
   }
   useEffect(() => {
-    if (!ready || offline || !store.queue.length) return;
+    if (!DEMO || !ready || offline || !store.queue.length) return;
 
     const id = setTimeout(async () => {
       try {
@@ -141,8 +215,8 @@ function useStore(stressMode: boolean) {
 
   async function commit(sku: string, action: Action, feedback: string) {
     const at = Date.now();
-    await save(
-      change(current.current, { sku, action, at, by: account || "Ana" }, role),
+    await save((cur) =>
+      change(cur, { sku, action, at, by: account || "Ana" }, role),
     );
     toast(feedback);
     const confirmed = ["entrada", "romaneio", "retirar", "confirmar"].includes(
@@ -163,6 +237,177 @@ function useStore(stressMode: boolean) {
     if (remember) await Storage.setItem("sessao", name);
     else await Storage.removeItem("sessao");
     user(name);
+  }
+  // ---- servidor real: sincronização (enviar a fila, depois baixar) ----
+  const job = useRef<Promise<void> | null>(null);
+  const again = useRef(false);
+  const lastPull = useRef(0);
+  const leaving = useRef(false);
+  function runSync(force = false): Promise<void> {
+    if (DEMO || !remoteRef.current || offlineRef.current || !database.current)
+      return Promise.resolve();
+    if (job.current) {
+      again.current = true;
+      return job.current;
+    }
+    setSyncState("syncing");
+    let state: SyncState = "idle";
+    job.current = (async () => {
+      try {
+        let pushed = false;
+        if (pendingOf(current.current.queue).length) {
+          const out = await push(api, current.current);
+          pushed = out.done.length > 0;
+          await save((cur) => applyOutcome(cur, out), { by: "sync" });
+          if (out.stop === "unauthorized") return;
+          if (out.stop) {
+            state = "error";
+            return;
+          }
+        }
+        // só baixa com a fila de pendentes vazia: o que ainda não subiu não pode ser apagado pelo que veio
+        if (
+          (pushed ||
+            (force && Date.now() - lastPull.current > 15_000) ||
+            Date.now() - lastPull.current > 60_000) &&
+          !pendingOf(current.current.queue).length
+        ) {
+          const sig = (st: Store) => st.queue.map(eventKey).join("|");
+          const before = sig(current.current);
+          const known = new Set(
+            current.current.movements
+              .filter(isServerMovement)
+              .map((m) => m.id!),
+          );
+          const data = await pull(api, known);
+          const opts: { by: "sync"; reset?: Table[] } = { by: "sync" };
+          await save((cur) => {
+            if (sig(cur) !== before) {
+              again.current = true; // lançaram algo durante o download: refaz
+              return null;
+            }
+            const r = applyPull(cur, data);
+            opts.reset = r?.reset;
+            return r?.store ?? null;
+          }, opts);
+          lastPull.current = Date.now();
+        }
+      } catch (e) {
+        // 403 na leitura (auditoria): sem dados do servidor, mas não é falha de rede
+        if (!(e instanceof ApiError && e.kind === "forbidden")) state = "error";
+        else lastPull.current = Date.now();
+      }
+    })().finally(() => {
+      job.current = null;
+      setSyncState(state);
+      if (again.current && state !== "error") {
+        again.current = false;
+        void runSync();
+      }
+    });
+    return job.current;
+  }
+  const sync_ = useRef(runSync);
+  sync_.current = runSync;
+  // entrou, voltou a conexão ou o app voltou ao primeiro plano
+  useEffect(() => {
+    if (ready && remote && !offline) void sync_.current(true);
+  }, [ready, remote, offline]);
+  useEffect(() => {
+    if (DEMO) return;
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st === "active") void sync_.current(true);
+    });
+    return () => sub.remove();
+  }, []);
+  // lançamento novo na fila: envia logo; se falhou, tenta de novo em 30 s
+  const waiting = pendingOf(store.queue).length;
+  useEffect(() => {
+    if (DEMO || !ready || !remote || offline || !waiting) return;
+    const id = setTimeout(
+      () => void sync_.current(),
+      syncState === "error" ? 30000 : 800,
+    );
+    return () => clearTimeout(id);
+  }, [waiting, ready, remote, offline, syncState]);
+  function expire() {
+    if (!remoteRef.current || leaving.current) return;
+    setToken(null);
+    void clearToken();
+    void Storage.removeItem("sessao-srv");
+    setRemote(null);
+    user("");
+    confirmSave(0);
+    toast("Sessão expirada. Entre de novo.");
+    router.replace("/login");
+  }
+  useEffect(() => {
+    onUnauthorized(expire);
+    return () => onUnauthorized(undefined);
+  }, []);
+  // Entrar no servidor. Outro usuário no mesmo aparelho começa do zero (nada da conta anterior fica).
+  async function signIn(username: string, password: string, remember: boolean) {
+    const r = await api.login(username.trim(), password, remember);
+    const owner = await Storage.getItem("dono-srv");
+    if (owner && owner !== String(r.id)) {
+      const { products } = await import("./seed");
+      const fresh = migrate(null, null, products);
+      await reseed(database.current!, fresh);
+      const { catalogs, ...data } = fresh;
+      current.current = data;
+      set(data);
+      setCatalogs((latest.current = catalogs));
+      lastPull.current = 0;
+    }
+    const s: Remote = {
+      id: r.id,
+      user: r.user,
+      role: r.role,
+      fullName: r.fullName,
+      expiresAt: r.expiresAt,
+      remember,
+    };
+    setToken(r.token);
+    if (remember) {
+      await saveToken(r.token);
+      await Storage.setItem("sessao-srv", JSON.stringify(s));
+    } else {
+      await clearToken();
+      await Storage.removeItem("sessao-srv");
+    }
+    await Storage.setItem("dono-srv", String(r.id));
+    setRemote(s);
+    user(r.user);
+  }
+  // Sair: tenta enviar o que está na fila; se sobrar algo, não sai (sairia perdendo lançamentos).
+  async function logout(): Promise<boolean> {
+    if (DEMO) {
+      await login("", false);
+      return true;
+    }
+    await sync_.current(true);
+    if (pendingOf(current.current.queue).length) {
+      confirmSave(0);
+      toast("Há lançamentos sem enviar. Conecte-se para sair sem perdê-los.");
+      return false;
+    }
+    leaving.current = true;
+    try {
+      await api.logout();
+    } finally {
+      leaving.current = false;
+    }
+    setToken(null);
+    await clearToken();
+    await Storage.removeItem("sessao-srv");
+    setRemote(null);
+    user("");
+    return true;
+  }
+  async function discard() {
+    await save((cur) => discardAttention(cur));
+    // o que foi descartado já não existe no servidor: baixa o estado verdadeiro
+    void sync_.current(true);
   }
   const pending = useRef(Promise.resolve());
   function updateCatalogs(change: (list: Revista[]) => Revista[]) {
@@ -209,6 +454,10 @@ function useStore(stressMode: boolean) {
     login: useMemo(() => login, []),
     manage: useMemo(() => manage, [offline, role]),
     cachePage: useMemo(() => cachePage, [offline]),
+    signIn: useMemo(() => signIn, []),
+    logout: useMemo(() => logout, []),
+    discard: useMemo(() => discard, []),
+    retry: useMemo(() => () => sync_.current(true), []),
   };
 
   return {
@@ -221,6 +470,7 @@ function useStore(stressMode: boolean) {
     account,
     role,
     offline,
+    syncState,
     message,
     success,
     today,
@@ -237,11 +487,14 @@ const Products = React.createContext(products),
   Today = React.createContext(day());
 type Session = Pick<
   Model,
-  "login" | "role" | "canMove" | "canEdit" | "account"
+  "login" | "role" | "canMove" | "canEdit" | "account" | "signIn" | "logout"
 >;
 const SessionContext = React.createContext<Session>(null!);
 const Network = React.createContext<
-  Pick<Model, "offline" | "manage" | "cachePage">
+  Pick<
+    Model,
+    "offline" | "manage" | "cachePage" | "syncState" | "discard" | "retry"
+  >
 >(null!);
 const Commit = React.createContext<Model["commit"]>(null!);
 export const useSession = () => useContext(SessionContext),
@@ -307,14 +560,19 @@ function Local({
     manage,
     offline,
     cachePage,
+    syncState,
+    discard,
+    retry,
+    signIn,
+    logout,
   } = data;
   const session = useMemo(
-    () => ({ account, login, role, canMove, canEdit }),
-    [account, login, role, canMove, canEdit],
+    () => ({ account, login, role, canMove, canEdit, signIn, logout }),
+    [account, login, role, canMove, canEdit, signIn, logout],
   );
   const network = useMemo(
-    () => ({ offline, manage, cachePage }),
-    [offline, manage, cachePage],
+    () => ({ offline, manage, cachePage, syncState, discard, retry }),
+    [offline, manage, cachePage, syncState, discard, retry],
   );
   return (
     <>

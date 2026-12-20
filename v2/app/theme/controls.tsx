@@ -11,6 +11,7 @@ import ArrowUpRight from "lucide-react-native/icons/arrow-up-right";
 import ShoppingBag from "lucide-react-native/icons/shopping-bag";
 import ChevronLeft from "lucide-react-native/icons/chevron-left";
 import { useQueue, useNetwork, useSession, useCommit } from "@/data/context";
+import { DEMO } from "@/data/config";
 
 import { type Product } from "@/data/fixtures";
 import {
@@ -31,19 +32,36 @@ export function Sync() {
   const c = useColors(),
     [open, set] = useState(sync === "detalhes"),
     store = { queue: useQueue() },
-    { offline } = useNetwork(),
-    { account, login, role } = useSession();
-  const q = store.queue.length,
-    Icon = offline ? CloudOff : q ? RefreshCw : CloudCheck,
-    color = offline ? c.warning[1] : c.accent;
-  const status = offline ? "Sem conexão" : q ? "Sincronizando" : "Sincronizado";
+    { offline, syncState, discard, retry } = useNetwork(),
+    { account, logout, role } = useSession();
+  // fila: pendentes (ainda vão subir) + "atenção" (o servidor recusou; ficam aqui até alguém descartar)
+  const attention = store.queue.filter((e) => e.attention),
+    q = store.queue.length - attention.length,
+    failed = !DEMO && syncState === "error";
+  const Icon = offline
+      ? CloudOff
+      : attention.length || failed
+        ? CloudOff
+        : q
+          ? RefreshCw
+          : CloudCheck,
+    color = offline || attention.length || failed ? c.warning[1] : c.accent;
+  const status = offline
+    ? "Sem conexão"
+    : attention.length
+      ? "Precisa de atenção"
+      : failed
+        ? "Falha ao sincronizar"
+        : q || syncState === "syncing"
+          ? "Sincronizando"
+          : "Sincronizado";
   return (
     <>
       <Tap style={[ui.row, { gap: s.sm }]} onPress={() => set(true)}>
         <Icon color={color} size={s.page} />
         <T v="label" color={color}>
           {status}
-          {q ? " · " + q : ""}
+          {q + attention.length ? " · " + (q + attention.length) : ""}
         </T>
       </Tap>
       <Presence>
@@ -59,12 +77,24 @@ export function Sync() {
             <T v="meta" color={c.secondary}>
               {offline
                 ? "Os lançamentos ficam neste aparelho até a conexão voltar. "
+                : failed
+                  ? "Não foi possível falar com o servidor. Tentamos de novo sozinhos. "
+                  : ""}
+              {DEMO
+                ? "Na demonstração, a sincronização é simulada neste aparelho."
                 : ""}
-              Na demonstração, a sincronização é simulada neste aparelho.
             </T>
-            {q > 0 && (
+            {attention.length > 0 && (
+              <T v="meta" color={c.warning[1]}>
+                {attention.length === 1
+                  ? "1 lançamento foi recusado pelo servidor. Confira o saldo e lance de novo se precisar."
+                  : attention.length +
+                    " lançamentos foram recusados pelo servidor. Confira o saldo e lance de novo se precisar."}
+              </T>
+            )}
+            {store.queue.length > 0 && (
               <View>
-                <InlineList items={store.queue} id={(e) => String(e.at)}>
+                <InlineList items={store.queue} id={(e) => String(e.at) + e.action.type}>
                   {(e) => (
                     <Row>
                       <T v="meta">
@@ -82,6 +112,7 @@ export function Sync() {
                         e.action.type === "novo"
                           ? e.action.items.length + " item(ns)"
                           : "SKU " + e.sku}
+                        {e.attention ? " · " + e.attention : ""}
                       </T>
                     </Row>
                   )}
@@ -99,13 +130,21 @@ export function Sync() {
                 }[role]
               }
             </T>
+            {!DEMO && !offline && (failed || attention.length > 0) && (
+              <Button
+                title={attention.length ? "Descartar recusados" : "Tentar agora"}
+                secondary
+                onPress={() => (attention.length ? discard() : retry())}
+              />
+            )}
             <Button
               title="Sair da conta"
               secondary
               onPress={async () => {
-                await login("", false);
-                set(false);
-                router.replace("/login");
+                if (await logout()) {
+                  set(false);
+                  router.replace("/login");
+                }
               }}
             />
           </Sheet>

@@ -48,9 +48,10 @@ export async function open(name: string): Promise<Database> {
         tx.onabort = () => reject(tx.error);
       });
     },
-    write(batch, clearQueue, deleted, initialize) {
+    write(batch, clearQueue, deleted, initialize, reset) {
       return new Promise<void>((resolve, reject) => {
         const names = Object.keys(batch);
+        for (const t of reset ?? []) if (!names.includes(t)) names.push(t);
         if (initialize) names.push("meta");
         if (clearQueue) names.push("queue");
         if (deleted?.length) names.push("catalogs");
@@ -61,6 +62,7 @@ export async function open(name: string): Promise<Database> {
         try {
           if (initialize) tx.objectStore("meta").add(true, 1);
           if (clearQueue) tx.objectStore("queue").clear();
+          for (const t of reset ?? []) tx.objectStore(t).clear();
           for (const id of deleted ?? [])
             tx.objectStore("catalogs").delete(String(id));
           for (const t of tables) {

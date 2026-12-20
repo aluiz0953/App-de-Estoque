@@ -1,13 +1,14 @@
 import { Hono } from "hono";
 import { inteiro, naoEncontrado, oneOf } from "../lib/erros";
 import { id, idemDe, lerCorpo, responder } from "../lib/http";
-import { LEITURA, autenticar, exigir } from "../middleware";
+import { autenticar, leituraComAuditor } from "../middleware";
+import { estrategiaDe } from "../servicos/estoque";
 import { comIdem } from "../servicos/idem";
 import { avancarPedido, cancelarPedido, carregarPedido, confirmarPedido, criarPedido, listarPedidos } from "../servicos/pedidos";
 import type { Ctx } from "../tipos";
 
 export const pedidos = new Hono<Ctx>();
-pedidos.use("*", autenticar, exigir(...LEITURA));
+pedidos.use("*", autenticar, leituraComAuditor);
 
 pedidos.get("/", async (c) => {
   const q = c.req.query();
@@ -31,10 +32,12 @@ pedidos.post("/", async (c) => {
 });
 
 pedidos.put("/:id/confirmar", async (c) => {
-  const idem = await idemDe(c, "");
+  const { raw, dados } = await lerCorpo(c);
+  const estrategia = estrategiaDe(dados.estrategia);
+  const idem = await idemDe(c, raw);
   const uid = c.get("sessao").usuarioId;
   const pid = id(c);
-  return responder(c, await comIdem(c.env.DB, idem, () => confirmarPedido(c.env.DB, uid, pid, idem)));
+  return responder(c, await comIdem(c.env.DB, idem, () => confirmarPedido(c.env.DB, uid, pid, idem, estrategia)));
 });
 
 pedidos.put("/:id/cancelar", async (c) => c.json(await cancelarPedido(c.env.DB, id(c))));

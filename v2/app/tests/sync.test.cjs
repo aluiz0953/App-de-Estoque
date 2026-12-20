@@ -1,0 +1,572 @@
+// Cliente do servidor e sincronização, com fetch simulado. Run with node --test on Node 24+.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { createClient, ApiError } = require("../data/api.ts");
+const S = require("../data/sync.ts");
+
+const res = (status, body, headers = {}) => ({
+  status,
+  headers: { get: (k) => headers[k] ?? null },
+  text: async () => (body === undefined ? "" : JSON.stringify(body)),
+});
+// router(method, path, body, headers, query) -> resposta; guarda as chamadas em `calls`.
+function fake(router) {
+  const calls = [];
+  const fetch = async (url, init) => {
+    const u = new URL(url);
+    const call = {
+      method: init.method,
+      path: u.pathname,
+      query: Object.fromEntries(u.searchParams),
+      headers: init.headers,
+      body: init.body ? JSON.parse(init.body) : undefined,
+    };
+    calls.push(call);
+    const r = await router(call);
+    if (r instanceof Error) throw r;
+    return r;
+  };
+  return { fetch, calls };
+}
+const client = (router, extra = {}) => {
+  const f = fake(router);
+  const api = createClient({
+    baseUrl: "http://x",
+    getToken: () => "tok",
+    fetch: f.fetch,
+    sleep: async () => {},
+    ...extra,
+  });
+  return { api, calls: f.calls };
+};
+
+// ---------------------------------------------------------------- cliente
+test("cabeçalhos: X-Client, Bearer e Idempotency-Key estável; login sem Bearer", async () => {
+  const { api, calls } = client(() => res(200, { ok: true }));
+  await api.post("/api/estoque/entrada", { a: 1 }, "chave-1");
+  await api.login("ana", "x", true);
+  assert.equal(calls[0].headers["X-Client"], "app");
+  assert.equal(calls[0].headers.Authorization, "Bearer tok");
+  assert.equal(calls[0].headers["Idempotency-Key"], "chave-1");
+  assert.equal(calls[1].path, "/api/auth/login");
+  assert.equal(calls[1].headers.Authorization, undefined);
+  assert.deepEqual(calls[1].body, {
+    username: "ana",
+    password: "x",
+    rememberMe: true,
+  });
+  const g = client(() => res(200, [])); // idem: true gera um uuid
+  await g.api.request("POST", "/p", { body: {}, idem: true });
+  assert.match(g.calls[0].headers["Idempotency-Key"], /^[0-9a-f-]{36}$/);
+});
+
+test("erros tipados: 401/403/404/409/422/429/5xx e rede", async () => {
+  const seen = [];
+  const cases = [
+    [401, "unauthorized"],
+    [403, "forbidden"],
+    [404, "notfound"],
+    [409, "conflict"],
+    [422, "invalid"],
+    [429, "ratelimit"],
+    [503, "server"],
+  ];
+  for (const [status, kind] of cases) {
+    const { api } = client(() => res(status, { message: "m", codigo: "COD" }), {
+      onUnauthorized: () => seen.push(status),
+      retries: 0,
+    });
+    await assert.rejects(
+      api.get("/x"),
+      (e) =>
+        e instanceof ApiError &&
+        e.kind === kind &&
+        e.status === status &&
+        e.code === "COD",
+    );
+  }
+  assert.deepEqual(seen, [401]); // só o 401 derruba a sessão
+  const { api } = client(() => new Error("fetch failed"), { retries: 0 });
+  await assert.rejects(
+    api.get("/x"),
+    (e) => e.kind === "network" && e.transient,
+  );
+});
+
+test("401 do login não derruba a sessão", async () => {
+  let called = false;
+  const { api } = client(
+    () => res(401, { message: "Usuário ou senha inválidos" }),
+    { onUnauthorized: () => (called = true) },
+  );
+  await assert.rejects(
+    api.login("a", "b", true),
+    (e) => e.kind === "unauthorized",
+  );
+  assert.equal(called, false);
+});
+
+test("timeout vira erro tipado e aborta", async () => {
+  let aborted = false;
+  const api = createClient({
+    baseUrl: "http://x",
+    getToken: () => null,
+    timeoutMs: 20,
+    retries: 0,
+    fetch: (_u, init) =>
+      new Promise((_, rej) =>
+        init.signal.addEventListener(
+          "abort",
+          () => ((aborted = true), rej(new Error("abort"))),
+        ),
+      ),
+  });
+  await assert.rejects(api.get("/x"), (e) => e.kind === "timeout");
+  assert.equal(aborted, true);
+});
+
+test("retry: GET e gravação com chave repetem em rede/5xx; POST sem chave e 4xx não", async () => {
+  let n = 0;
+  const flaky = client(() => (++n < 3 ? res(503, {}) : res(200, { ok: 1 })));
+  assert.deepEqual(await flaky.api.get("/x"), { ok: 1 });
+  assert.equal(n, 3);
+  n = 0;
+  const keyed = client(() =>
+    ++n < 2 ? new Error("net") : res(201, { id: 9 }),
+  );
+  assert.deepEqual(await keyed.api.post("/p", {}, "k"), { id: 9 });
+  assert.equal(n, 2);
+  n = 0;
+  const bare = client(() => (++n, res(503, {})));
+  await assert.rejects(bare.api.post("/p", {}));
+  assert.equal(n, 1);
+  n = 0;
+  const conflict = client(() => (++n, res(409, { codigo: "X" })));
+  await assert.rejects(conflict.api.post("/p", {}, "k"));
+  assert.equal(n, 1);
+});
+
+// ---------------------------------------------------------------- fila → servidor
+const lot = (code, qty = 5) => ({ code, expiry: "2030-01-01", qty, cost: 10 });
+const prod = (sku, sid, extra = {}) => ({
+  sku,
+  name: sku,
+  brand: "Natura",
+  line: "L",
+  kind: "k",
+  cost: 0,
+  price: 10,
+  min: 0,
+  shape: 0,
+  lots: [],
+  sid,
+  ...extra,
+});
+const ev = (action, sku, at) => ({ action, sku, at, by: "t" });
+const store = (
+  queue,
+  products = [prod("A", 1), prod("B", 2)],
+  orders = [],
+) => ({ products, movements: [], orders, queue });
+
+test("entrada e saída viram mutações idempotentes em ordem, com ids estáveis", async () => {
+  const sent = [];
+  const { api } = client(({ path, body }) => {
+    sent.push(body);
+    return res(200, {
+      resultados: body.mutacoes.map((m) => ({
+        id: m.id,
+        estado: "APLICADA",
+        http: 200,
+      })),
+    });
+  });
+  const q = [
+    ev({ type: "entrada", lot: lot("L1", 7) }, "A", 1000),
+    ev({ type: "retirar", qty: 2, reason: "Avaria" }, "B", 2000),
+    ev(
+      {
+        type: "romaneio",
+        items: [
+          { sku: "A", lot: lot("L2") },
+          { sku: "B", lot: lot("L3") },
+        ],
+      },
+      "A",
+      3000,
+    ),
+  ];
+  const out = await S.push(api, store(q));
+  assert.equal(out.stop, undefined);
+  assert.equal(out.done.length, 3);
+  const m = sent[0].mutacoes;
+  assert.deepEqual(
+    m.map((x) => x.tipo),
+    ["ENTRADA", "SAIDA", "ENTRADA", "ENTRADA"],
+  );
+  assert.deepEqual(m[0].payload, {
+    produtoId: 1,
+    numeroLote: "L1",
+    quantidade: 7,
+    precoCustoCentavos: 1000,
+    dataValidade: "2030-01-01",
+    motivo: "COMPRA_RECEBIDA",
+  });
+  assert.deepEqual(m[1].payload, {
+    produtoId: 2,
+    quantidade: 2,
+    motivo: "DANIFICADO",
+  });
+  assert.equal(m[0].ocorridoEm, new Date(1000).toISOString());
+  // reenviar gera os mesmos ids (idempotência real fica no servidor)
+  const again = await S.push(api, store(q));
+  assert.deepEqual(again.done, out.done);
+  assert.deepEqual(
+    sent[1].mutacoes.map((x) => x.id),
+    m.map((x) => x.id),
+  );
+});
+
+test("lotes de no máximo 20 mutações por chamada", async () => {
+  const sizes = [];
+  const { api } = client(({ body }) => {
+    sizes.push(body.mutacoes.length);
+    return res(200, {
+      resultados: body.mutacoes.map((m) => ({ id: m.id, estado: "APLICADA" })),
+    });
+  });
+  const q = Array.from({ length: 45 }, (_, i) =>
+    ev({ type: "retirar", qty: 1, reason: "Venda" }, "A", 1000 + i),
+  );
+  const out = await S.push(api, store(q));
+  assert.deepEqual(sizes, [20, 20, 5]);
+  assert.equal(out.done.length, 45);
+});
+
+test("conflito 409 vira atenção sem perder o dado; duplicada conta como feita", async () => {
+  const { api } = client(({ body }) =>
+    res(200, {
+      resultados: body.mutacoes.map((m, i) =>
+        i === 0
+          ? {
+              id: m.id,
+              estado: "CONFLITO",
+              http: 409,
+              codigo: "ESTOQUE_INSUFICIENTE",
+              mensagem: "Estoque insuficiente",
+            }
+          : { id: m.id, estado: "DUPLICADA", http: 200 },
+      ),
+    }),
+  );
+  const q = [
+    ev({ type: "retirar", qty: 9, reason: "Venda" }, "A", 1),
+    ev({ type: "retirar", qty: 1, reason: "Venda" }, "B", 2),
+  ];
+  const st = store(q);
+  const out = await S.push(api, st);
+  assert.equal(out.done.length, 1);
+  assert.match(out.attention[S.eventKey(q[0])], /Estoque insuficiente/);
+  const next = S.applyOutcome(st, out);
+  assert.equal(next.queue.length, 1); // o recusado continua na fila
+  assert.ok(next.queue[0].attention);
+  assert.equal(S.pendingOf(next.queue).length, 0);
+  assert.equal(S.discardAttention(next).queue.length, 0);
+  // atenção não é reenviada
+  const none = await S.push(api, next);
+  assert.deepEqual(none.done, []);
+});
+
+test("sem rede: nada sai da fila e a ordem é preservada", async () => {
+  const { api } = client(() => new Error("offline"), { retries: 0 });
+  const q = [
+    ev({ type: "retirar", qty: 1, reason: "Venda" }, "A", 1),
+    ev({ type: "retirar", qty: 1, reason: "Venda" }, "B", 2),
+  ];
+  const out = await S.push(api, store(q));
+  assert.equal(out.stop, "offline");
+  assert.deepEqual(out.done, []);
+  assert.equal(S.applyOutcome(store(q), out).queue.length, 2);
+});
+
+test("erro transitório de uma mutação para o envio e mantém as seguintes", async () => {
+  const { api } = client(({ body }) =>
+    res(200, {
+      resultados: body.mutacoes.map((m, i) => ({
+        id: m.id,
+        estado: i === 1 ? "ERRO_TRANSITORIO" : "APLICADA",
+      })),
+    }),
+  );
+  const q = [1, 2, 3].map((i) =>
+    ev({ type: "retirar", qty: 1, reason: "Venda" }, "A", i),
+  );
+  const out = await S.push(api, store(q));
+  assert.equal(out.stop, "retry");
+  assert.equal(out.done.length, 1);
+});
+
+test("401 interrompe sem descartar; 403 marca atenção", async () => {
+  const q = [ev({ type: "retirar", qty: 1, reason: "Venda" }, "A", 1)];
+  const a = client(() => res(401, {}), { retries: 0 });
+  assert.equal((await S.push(a.api, store(q))).stop, "unauthorized");
+  const b = client(() => res(403, { message: "x" }), { retries: 0 });
+  const out = await S.push(b.api, store(q));
+  assert.equal(out.stop, undefined);
+  assert.match(out.attention[S.eventKey(q[0])], /perfil/);
+});
+
+test("produto sem id do servidor é procurado por SKU; inexistente vira atenção", async () => {
+  const { api, calls } = client(({ path }) => {
+    if (path === "/api/produtos/sku/NOVO") return res(200, { id: 77 });
+    if (path.startsWith("/api/produtos/sku/"))
+      return res(404, { message: "Produto não encontrado" });
+    return res(200, {
+      resultados: [
+        { id: calls.at(-1).body.mutacoes[0].id, estado: "APLICADA" },
+      ],
+    });
+  });
+  const q = [
+    ev({ type: "retirar", qty: 1, reason: "Venda" }, "NOVO", 1),
+    ev({ type: "retirar", qty: 1, reason: "Venda" }, "FANTASMA", 2),
+  ];
+  const st = store(q, [prod("NOVO"), prod("FANTASMA")]);
+  const out = await S.push(api, st);
+  assert.equal(out.sids.NOVO, 77);
+  assert.match(out.attention[S.eventKey(q[1])], /não existe/);
+  assert.equal(S.applyOutcome(st, out).products[0].sid, 77);
+});
+
+test("pedido: cliente achado ou criado, itens por id, confirmação usa o id do servidor", async () => {
+  const log = [];
+  const { api } = client(({ method, path, body, query }) => {
+    log.push(`${method} ${path}`);
+    if (path === "/api/clientes" && method === "GET")
+      return res(200, query.search === "Rita" ? [{ id: 5, nome: "rita" }] : []);
+    if (path === "/api/clientes") return res(201, { id: 6 });
+    if (path === "/api/pedidos")
+      return res(201, { id: 40 + body.itens.length });
+    return res(200, {});
+  });
+  const q = [
+    ev(
+      { type: "novo", customer: "Rita", items: [{ sku: "A", qty: 2 }] },
+      "A",
+      100,
+    ),
+    ev({ type: "pedido", customer: "Zé", qty: 3 }, "B", 200),
+    ev({ type: "confirmar", id: 100 }, "A", 300),
+    ev({ type: "cancelar", id: 200 }, "B", 400),
+  ];
+  const st = store(q, undefined, [
+    { id: 100, customer: "Rita", items: [], status: "Pendente" },
+    { id: 200, customer: "Zé", items: [], status: "Pendente" },
+  ]);
+  const out = await S.push(api, st);
+  assert.equal(out.done.length, 4);
+  assert.deepEqual(out.orders, { 100: 41, 200: 41 });
+  assert.ok(
+    log.includes("PUT /api/pedidos/41/confirmar") &&
+      log.includes("PUT /api/pedidos/41/cancelar"),
+  );
+  assert.ok(log.includes("POST /api/clientes")); // Zé não existia
+  const next = S.applyOutcome(st, out);
+  assert.equal(next.orders[0].sid, 41);
+});
+
+test("confirmar pedido com estoque insuficiente vira atenção; confirmar sem sid não envia", async () => {
+  const { api } = client(({ path }) =>
+    path.endsWith("/confirmar")
+      ? res(409, {
+          codigo: "ESTOQUE_INSUFICIENTE",
+          message: "x",
+          detalhes: { disponivel: 1 },
+        })
+      : res(200, {}),
+  );
+  const q = [
+    ev({ type: "confirmar", id: 7 }, "A", 1),
+    ev({ type: "confirmar", id: 8 }, "A", 2),
+  ];
+  const st = store(q, undefined, [
+    { id: 7, sid: 7, customer: "x", items: [], status: "Pendente" },
+  ]);
+  const out = await S.push(api, st);
+  assert.match(out.attention[S.eventKey(q[0])], /saldo 1/);
+  assert.match(out.attention[S.eventKey(q[1])], /ainda não chegou/);
+});
+
+// ---------------------------------------------------------------- servidor → app
+const sp = (sku, id, extra = {}) => ({
+  id,
+  sku,
+  nome: "Nome " + sku,
+  tipoProduto: "Deo",
+  fragrancia: null,
+  precoCustoCentavos: 5000,
+  precoVendaCentavos: 12990,
+  estoqueMinimo: 2,
+  active: true,
+  linha: { id: 1, nome: "Aire", marca: { id: 1, nome: "Jequiti" } },
+  quantidadeTotal: 0,
+  ...extra,
+});
+
+test("reconcilia por SKU: servidor manda, preserva volume da semente, acrescenta novos, sem mudança = null", () => {
+  const local = prod("S1", undefined, {
+    name: "velho",
+    price: 1,
+    kind: "Deo · 100 ml",
+    brand: "Jequiti",
+    line: "Aire",
+    lots: [lot("OLD")],
+  });
+  const long = "X".repeat(60);
+  const st = store([], [local, prod(long, undefined)]);
+  const pulled = {
+    products: [
+      sp("S1", 11, { quantidadeTotal: 4 }),
+      sp("X".repeat(50), 12), // servidor corta o SKU em 50
+      sp("NOVO", 13, { active: false, precoCustoCentavos: 0 }),
+    ],
+    lots: {
+      11: [
+        {
+          numeroLote: "Z9",
+          dataValidade: "2031-05-01",
+          quantidade: 4,
+          precoCustoLoteCentavos: 4500,
+        },
+      ],
+    },
+    orders: null,
+    movements: null,
+  };
+  const r = S.applyPull(st, pulled);
+  const [a, b, c] = [
+    r.store.products[0],
+    r.store.products[1],
+    r.store.products[2],
+  ];
+  assert.equal(a.name, "Nome S1");
+  assert.equal(a.price, 129.9);
+  assert.equal(a.min, 2);
+  assert.equal(a.kind, "Deo · 100 ml"); // volume vem da semente
+  assert.deepEqual(a.lots, [
+    { code: "Z9", expiry: "2031-05-01", qty: 4, cost: 45 },
+  ]); // lotes: do servidor
+  assert.equal(a.sid, 11);
+  assert.equal(b.sku, "X".repeat(50));
+  assert.equal(b.sid, 12);
+  assert.equal(r.store.products.length, 3);
+  assert.equal(c.archived, true);
+  assert.equal(c.costUnknown, true);
+  assert.deepEqual(r.reset, []);
+  // segunda vez com os mesmos dados: nada a gravar e objetos reaproveitados
+  assert.equal(S.applyPull(r.store, pulled), null);
+});
+
+test("pedidos e movimentações: servidor substitui; o que só existe local (fila) continua no topo", () => {
+  const localOrder = {
+    id: 5e12,
+    customer: "Local",
+    items: [],
+    status: "Pendente",
+  };
+  const localMov = {
+    sku: "A",
+    qty: 1,
+    reason: "Romaneio",
+    at: 123,
+    by: "t",
+    lots: ["L"],
+  };
+  const staleMov = {
+    sku: "A",
+    qty: 9,
+    reason: "Venda",
+    at: 1,
+    by: "t",
+    lots: [],
+  }; // otimista já enviado: sai
+  const st = {
+    ...store([ev({ type: "entrada", lot: lot("L") }, "A", 123)]),
+    orders: [
+      localOrder,
+      { id: 3, sid: 3, customer: "Velho", items: [], status: "Pendente" },
+    ],
+    movements: [localMov, staleMov],
+  };
+  const pulled = {
+    products: [],
+    lots: {},
+    orders: [
+      {
+        id: 3,
+        status: "CONFIRMADO",
+        cliente: { nome: "Ana" },
+        itens: [
+          { produto: { sku: "A" }, quantidade: 2, precoUnitarioCentavos: 1050 },
+        ],
+      },
+    ],
+    movements: [
+      {
+        id: 9,
+        tipo: "SAIDA",
+        quantidade: 2,
+        motivo: "VENDA",
+        dataMovimentacao: "2026-12-17T10:00:00.000Z",
+        ocorridoEm: null,
+        usuario: { fullName: "Ana" },
+        produto: { sku: "A" },
+      },
+      {
+        id: 8,
+        tipo: "ENTRADA",
+        quantidade: 6,
+        motivo: "COMPRA_RECEBIDA",
+        dataMovimentacao: "2026-12-16T10:00:00.000Z",
+        ocorridoEm: "2026-12-16T09:00:00.000Z",
+        usuario: null,
+        produto: { sku: "A" },
+      },
+    ],
+  };
+  const r = S.applyPull(st, pulled);
+  assert.deepEqual(r.reset.sort(), ["movements", "orders"]);
+  assert.equal(r.store.orders[0].id, 5e12); // local sem sid fica
+  assert.deepEqual(r.store.orders[1], {
+    id: 3,
+    sid: 3,
+    customer: "Ana",
+    status: "Confirmado",
+    items: [{ sku: "A", qty: 2, price: 10.5 }],
+  });
+  assert.equal(r.store.orders.length, 2);
+  assert.deepEqual(
+    r.store.movements.map((m) => m.id ?? "local"),
+    ["local", "s9", "s8"],
+  );
+  assert.equal(r.store.movements[1].qty, -2);
+  assert.equal(r.store.movements[1].reason, "Venda");
+  assert.equal(r.store.movements[2].at, Date.parse("2026-12-16T09:00:00.000Z"));
+});
+
+test("pull baixa lotes só dos produtos com saldo e tolera 403 em pedidos/movimentações", async () => {
+  const { api, calls } = client(({ path }) => {
+    if (path === "/api/produtos")
+      return res(200, [sp("A", 1, { quantidadeTotal: 3 }), sp("B", 2)]);
+    if (path === "/api/estoque/lotes/1")
+      return res(200, [
+        { numeroLote: "L", dataValidade: "2030-01-01", quantidade: 3 },
+      ]);
+    return res(403, { message: "Seu perfil não permite" });
+  });
+  const p = await S.pull(api);
+  assert.equal(p.orders, null);
+  assert.equal(p.movements, null);
+  assert.deepEqual(Object.keys(p.lots), ["1"]);
+  assert.ok(!calls.some((c) => c.path === "/api/estoque/lotes/2"));
+});

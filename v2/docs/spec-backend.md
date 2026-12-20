@@ -284,8 +284,8 @@ CREATE INDEX idx_mut_data ON mutacoes_processadas(created_at);   -- limpeza > 30
 
 | Estratégia | Ordem dos lotes | Endpoint | Usada por |
 |---|---|---|---|
-| FIFO | `criado_em ASC` (data de recebimento) (`LoteRepository.java:40-41`, `InventoryService.java:95-101`) | `POST /api/estoque/saida/fifo` | **app (fila e telas), pedidos confirmados** |
-| FEFO | `data_validade ASC` (`LoteRepository.java:36-37`, `InventoryService.java:128-133`) | `POST /api/estoque/saida/fefo` | nenhuma tela |
+| FIFO | `criado_em ASC` (data de recebimento) (`LoteRepository.java:40-41`, `InventoryService.java:95-101`) | `POST /api/estoque/saida/fifo` | uso explícito (`estrategia:"FIFO"`) |
+| FEFO | `data_validade ASC` (sem validade por último), desempate `criado_em ASC, id ASC` | `POST /api/estoque/saida/fefo` | **padrão (2026-12-18, pedido do app) em `/sync/mutacoes` e `PUT /pedidos/{id}/confirmar`**; ambos aceitam `estrategia:"FIFO"\|"FEFO"` opcional |
 | LIFO | `criado_em DESC` (`LoteRepository.java:44-45`) | nenhum | — (some no novo) |
 
 Consumo (`consumirLotes`, `InventoryService.java:154-180`), percorrendo os lotes na ordem:
@@ -449,7 +449,7 @@ Fonte do antigo: `SecurityConfig.java:92-114` (regras por caminho; sem `@PreAuth
 | Criar marca/linha; excluir/arquivar marca | sim | sim | não | não | `:101` |
 | Entrada de estoque (romaneio) | sim | sim | sim | não | `:100` |
 | Saída FIFO/FEFO | sim | sim | sim | não | `:100` |
-| Ver lotes, disponibilidade, resumo, movimentações, histórico | sim | sim | sim | não | `:100` (AUDITOR não vê histórico — **Decisão D-2**) |
+| Ver lotes, disponibilidade, resumo, movimentações, histórico | sim | sim | sim | **sim (só GET)** | **Decisão D-2 revista (2026-12-18)**: AUDITOR lê marcas, linhas, produtos, lotes, saldos, pedidos, movimentações e revistas; nunca escreve; sem usuários, clientes, auditoria interna. |
 | Processar vencimentos (manual) | sim | sim | sim | não | `:100` |
 | Criar/ver/listar pedidos; confirmar; cancelar; avançar status | sim | sim | sim | não | `:107` |
 | Listar/criar/editar clientes | sim | sim | sim | não | `:107` |
@@ -561,7 +561,7 @@ O antigo recebia parâmetros na **query string** (`m/services/api.js:197-210`) c
 | `POST /estoque/saida/fifo` | idem | `{produtoId, quantidade, motivo, ocorridoEm?}` | 200 `{sucesso:true, mensagem:"Estoque retirado com sucesso usando FIFO", lotesConsumidos:[{loteId,quantidade}]}`; **409** `{sucesso:false, codigo:'ESTOQUE_INSUFICIENTE', mensagem:"Estoque insuficiente", disponivel:number}` (antigo: 200 com `sucesso:false`; clientes novos tratam os dois) |
 | `POST /estoque/saida/fefo` | idem | idem | idem com "FEFO" |
 | `GET /estoque/disponibilidade/{produtoId}` | idem | — | `{quantidadeTotal, quantidadeDisponivel, quantidadeReservada, quantidadeVencida, quantidadeVencendoProximos30Dias, valorTotalCustoCentavos, valorTotalVendaCentavos}` |
-| `GET /estoque/lotes/{produtoId}` | idem | — | `Lote[]` ATIVO por `dataValidade` ASC (ordem FEFO), mais antigo primeiro desempatando por id |
+| `GET /estoque/lotes/{produtoId}` | idem | — | `Lote[]` `ATIVO` e `VENCIDO` com saldo > 0 (campo `status`), por `dataValidade` ASC; só `ATIVO` é elegível para saída |
 | `POST /estoque/processar-vencimentos` | idem | — | 200 número (lotes marcados VENCIDO) |
 | `GET /estoque/resumo` | idem | — | `{totalProdutos, totalLotesAtivos, totalLotesVencidos, valorTotalEstoqueCentavos, lucroPotencialCentavos}` |
 | `GET /estoque/movimentacoes?dias=30&tipo=SAIDA` | idem | `dias` default 30; `tipo` default SAIDA | `Movimentacao[]` (produtos ativos) |
@@ -669,7 +669,7 @@ Classificação da resposta (substitui `syncManager.js:47-69`):
 
 ### 6.1 Sessão
 
-- **Web:** cookie `__Host-estoque_sid` (em desenvolvimento HTTP: `estoque_sid`), `HttpOnly; Secure; SameSite=Lax; Path=/`, valor = token aleatório de 32 bytes (base64url). **Servidor guarda só SHA-256** do token em `sessoes`. Painel e API na **mesma origem** (Worker serve os assets e `/api/*`) → sem CORS e sem `SameSite=None` (o antigo precisava, `application.properties:9-14`, com web e API em domínios diferentes). Se o painel ficar em outro domínio: `ALLOWED_ORIGINS` com credenciais (replicando `SecurityConfig.java:193-204`).
+- **Web:** cookie `__Host-estoque_sid` (em desenvolvimento HTTP: `estoque_sid`), `HttpOnly; Secure; SameSite=Lax; Path=/`, valor = token aleatório de 32 bytes (base64url). **Servidor guarda só SHA-256** do token em `sessoes`. Painel e API na **mesma origem** (Worker serve os assets e `/api/*`) → sem CORS no painel; o app web em outra origem usa o middleware CORS por lista (`CORS_ORIGENS`, Bearer, sem credenciais, preflight 204 sem auth) e sem `SameSite=None` (o antigo precisava, `application.properties:9-14`, com web e API em domínios diferentes). Se o painel ficar em outro domínio: `ALLOWED_ORIGINS` com credenciais (replicando `SecurityConfig.java:193-204`).
 - **App:** `POST /auth/login` com `X-Client: app` devolve `token` no corpo (mesmo formato; sessão `canal='app'`); guardado em `expo-secure-store`; enviado como `Authorization: Bearer`. 401 → logout central (mesmo comportamento de `m/services/api.js:60-62`).
 - **CSRF:** o antigo desligava (`SecurityConfig.java:83`). Novo: métodos não-GET por cookie exigem `Origin` igual ao host do Worker (ou cabeçalho `X-Requested-With: estoque`); Bearer isento.
 - **Expiração e "manter conectado":**
@@ -775,10 +775,10 @@ Cada item: **o que acontecia → o que a reescrita faz → o que fazer**.
 | # | Pergunta | Padrão |
 |---|---|---|
 | D-1 | OPERATOR pode **ver** produtos/marcas/linhas? | Sim (necessário para entrada, saída e pedido). |
-| D-2 | AUDITOR pode ver histórico/relatórios de movimentação? | Não (como antes: só notificações e revistas). |
+| D-2 | AUDITOR pode ver histórico/relatórios de movimentação? | **Sim, só leitura** (revisto 2026-12-18): catálogo, estoque, pedidos, histórico e revistas; sem escrita, usuários ou clientes. |
 | D-3 | Escala única de margem (backend ou web)? | Web exibe Excelente/Boa/Regular/Baixa; endpoint mantém Baixa/Média/Alta. |
 | D-4 | Usuários existentes: reaproveitar bcrypt (plano pago do Workers) ou **definir senha nova**? | Senha nova definida pelo ADMIN. |
-| D-5 | Saída padrão: manter **FIFO** (como o app faz) ou passar para **FEFO** (perfumaria com validade)? | FIFO; FEFO fica disponível por endpoint. |
+| D-5 | Saída padrão: **FIFO** ou **FEFO**? | **FEFO** em `/sync/mutacoes` e confirmar pedido (revisto 2026-12-18, pedido do app); `estrategia` opcional no corpo; `/estoque/saida/fifo` e `/fefo` inalterados. |
 | D-6 | Provedor/remetente do e-mail diário e domínio com SPF/DKIM | A definir; sem isso o envio fica desligado (job gera notificações, não envia). |
 | D-7 | Gravar GET na auditoria? | Não (só gravações e login). |
 | D-8 | Revistas: reenviar os PDFs pelo painel novo (recomendado) ou exportar as imagens? | Reenviar. |

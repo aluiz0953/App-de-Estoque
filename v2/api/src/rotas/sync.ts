@@ -3,7 +3,7 @@ import { sha256Hex } from "../lib/cripto";
 import { Erro, ehObjeto, invalido, oneOf } from "../lib/erros";
 import { lerCorpo } from "../lib/http";
 import { LEITURA, autenticar, exigir } from "../middleware";
-import { entrada, saida } from "../servicos/estoque";
+import { entrada, estrategiaDe, saida } from "../servicos/estoque";
 import { comIdem, type Idem } from "../servicos/idem";
 import type { Ctx } from "../tipos";
 
@@ -28,8 +28,9 @@ sync.post("/mutacoes", async (c) => {
     }
     try {
       const tipo = oneOf(m.tipo, ["ENTRADA", "SAIDA"] as const, "tipo");
-      const payload = ehObjeto(m.payload) ? { ...m.payload, ocorridoEm: m.ocorridoEm ?? m.payload.ocorridoEm } : {};
-      const caminho = tipo === "ENTRADA" ? "/api/estoque/entrada" : "/api/estoque/saida/fifo";
+      const payload: Record<string, unknown> = ehObjeto(m.payload) ? { ...m.payload, ocorridoEm: m.ocorridoEm ?? m.payload.ocorridoEm } : {};
+      const estrategia = tipo === "SAIDA" ? estrategiaDe(payload.estrategia) : null;
+      const caminho = tipo === "ENTRADA" ? "/api/estoque/entrada" : `/api/estoque/saida/${estrategia === "FIFO" ? "fifo" : "fefo"}`;
       const idem: Idem = {
         id: mid,
         usuarioId: uid,
@@ -38,7 +39,7 @@ sync.post("/mutacoes", async (c) => {
         hash: await sha256Hex(`POST ${caminho}\n${JSON.stringify(payload)}`),
       };
       const r = await comIdem(c.env.DB, idem, () =>
-        tipo === "ENTRADA" ? entrada(c.env.DB, uid, payload, idem) : saida(c.env.DB, uid, payload, "FIFO", idem),
+        tipo === "ENTRADA" ? entrada(c.env.DB, uid, payload, idem) : saida(c.env.DB, uid, payload, estrategia!, idem),
       );
       const corpo = r.body as Record<string, any>;
       const ok = r.status < 300;
