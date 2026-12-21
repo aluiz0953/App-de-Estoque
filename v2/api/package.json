@@ -1,0 +1,29 @@
+{
+  "name": "estoque-api",
+  "version": "1.0.0",
+  "description": "",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "db:migrar": "wrangler d1 migrations apply estoque --local",
+    "db:seed": "wrangler d1 execute estoque --local --file=scripts/seed.sql",
+    "catalogo:gerar": "node scripts/gerar-catalogo.mjs",
+    "db:seed-real": "wrangler d1 execute estoque --local --file=scripts/seed-catalogo-real.sql",
+    "admin:sql": "node scripts/criar-admin.mjs"
+  },
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "hono": "^5.0.3"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/workers-types": "^5.20261216.1",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.175.0"
+  },
+  "private": true
+}

@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "Tico e Tica · Perfumaria",
+    "slug": "tico-e-tica",
+    "scheme": "ticoetica",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/logo-tico-e-tica.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#f7f9f7",
+      "imageWidth": 220
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Permita que Tico e Tica leia o código do produto.",
+          "recordAudioAndroid": false,
+          "microphonePermission": false
+        }
+      ],
+      "expo-sqlite",
+      "expo-secure-store"
+    ],
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/logo-tico-e-tica.png"
+    },
+    "ios": {
+      "infoPlist": {
+        "CADisableMinimumFrameDurationOnPhone": true
+      }
+    },
+    "android": {
+      "package": "com.ticoetica.estoque",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#f7f9f7"
+      }
+    }
+  }
+}
