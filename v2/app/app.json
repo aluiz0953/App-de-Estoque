@@ -5,6 +5,13 @@
     "scheme": "ticoetica",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/logo-tico-e-tica.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#f7f9f7",
+      "imageWidth": 220
+    },
     "plugins": [
       "expo-router",
       [
@@ -30,7 +37,11 @@
     },
     "android": {
       "package": "com.ticoetica.estoque",
-      "versionCode": 1
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#f7f9f7"
+      }
     }
   }
 }
