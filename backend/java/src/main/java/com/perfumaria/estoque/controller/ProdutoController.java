@@ -71,6 +71,7 @@ public class ProdutoController {
      */
     @PostMapping
     public Produto createProduto(@RequestBody Produto produto) {
+        produto.setId(null); // always create; with an id, save() would overwrite the existing record
         // margem_lucro_percentual is DB-generated (see schema.sql); no need to set it here
         return produtoRepository.save(produto);
     }
