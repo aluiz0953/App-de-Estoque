@@ -91,7 +91,6 @@ public class SecurityConfig {
             // Authorize HTTP requests
             .authorizeHttpRequests(authz -> authz
                 // Public endpoints
-                .requestMatchers("/api/produtos/sku/**", "/api/produtos/{id}/margem-lucro").permitAll()
                 // Must come before the /api/auth/** permitAll below - first match wins.
                 .requestMatchers("/api/auth/profile").authenticated()
                 .requestMatchers("/api/auth/**").permitAll()
