@@ -8,12 +8,25 @@ import EyeOff from "lucide-react-native/icons/eye-off";
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole";
 import UserRound from "lucide-react-native/icons/user-round";
 import ArrowRight from "lucide-react-native/icons/arrow-right";
-import { Page, T, Input, Button, Tap, s, r, ui, useColors } from "@/theme/ui";
+import {
+  Page,
+  T,
+  Input,
+  Button,
+  Tap,
+  Presence,
+  Sheet,
+  s,
+  r,
+  ui,
+  useColors,
+} from "@/theme/ui";
 import { Garden } from "@/theme/art";
 import { useSession, useNetwork } from "@/data/context";
 import { accounts } from "@/data/fixtures";
 import { DEMO } from "@/data/config";
 import { ApiError } from "@/data/api";
+import { QueueHeld } from "@/data/account";
 export default function Login() {
   const c = useColors(),
     { login, signIn } = useSession(),
@@ -28,9 +41,10 @@ export default function Login() {
         ? "Usuário ou senha incorretos. Confira os dados e tente de novo."
         : "",
     ),
+    [held, hold] = useState<QueueHeld>(),
     [sending, setBusy] = useState(false),
     busy = sending || estado === "carregando";
-  async function enter() {
+  async function enter(discard = false) {
     if (busy) return;
     const id = name.toLowerCase().trim();
     if (!DEMO && (!id || !password)) {
@@ -51,9 +65,10 @@ export default function Login() {
     setBusy(true);
     try {
       if (DEMO) await login(id, remember);
-      else await signIn(name, password, remember);
+      else await signIn(name, password, remember, discard);
       router.replace("/hoje");
     } catch (e) {
+      if (e instanceof QueueHeld) return hold(e);
       setError(
         DEMO || !(e instanceof ApiError)
           ? "Não foi possível salvar a sessão. Tente de novo."
@@ -106,7 +121,7 @@ export default function Login() {
               placeholder="Sua senha"
               secureTextEntry={!show}
               autoComplete="current-password"
-              onSubmitEditing={enter}
+              onSubmitEditing={() => enter()}
               end={
                 <Tap
                   style={ui.center}
@@ -158,7 +173,7 @@ export default function Login() {
                 title="Entrar"
                 icon={ArrowRight}
                 disabled={busy}
-                onPress={enter}
+                onPress={() => enter()}
               />
             )}
           </Reveal>
@@ -179,6 +194,31 @@ export default function Login() {
           )}
         </View>
       </View>
+      <Presence>
+        {held && (
+          <Sheet
+            title="Há lançamentos de outra conta"
+            close={() => hold(undefined)}
+          >
+            <T>{held.message}</T>
+            <T>
+              Para não perder nada, {held.ownerName || "quem usava este aparelho"}{" "}
+              precisa entrar com a própria conta: os lançamentos são enviados, e
+              os recusados podem ser corrigidos. Se você entrar agora, eles serão
+              apagados e não vão para o estoque.
+            </T>
+            <Button title="Voltar" onPress={() => hold(undefined)} />
+            <Button
+              secondary
+              title="Descartar lançamentos e entrar"
+              onPress={() => {
+                hold(undefined);
+                void enter(true);
+              }}
+            />
+          </Sheet>
+        )}
+      </Presence>
     </Page>
   );
 }

@@ -33,6 +33,7 @@ import {
 import { DEMO } from "./config";
 import { api, setToken, onUnauthorized } from "./server";
 import { ApiError } from "./api";
+import { openSession } from "./account";
 import { readToken, saveToken, clearToken } from "./token";
 import {
   push,
@@ -111,6 +112,8 @@ function useStore(stressMode: boolean) {
     try {
       const [raw, token] = await Promise.all([Storage.getItem("sessao-srv"), readToken()]);
       const s: Remote | null = raw ? JSON.parse(raw) : null;
+      // até a 2.1.0 o nome de quem usa o aparelho só ficava na sessão
+      if (s) await Storage.setItem("dono-srv-nome", s.fullName || s.user);
       if (!s || !token || !(Date.parse(s.expiresAt) > Date.now())) return null;
       setToken(token);
       return s;
@@ -350,11 +353,24 @@ function useStore(stressMode: boolean) {
     onUnauthorized(expire);
     return () => onUnauthorized(undefined);
   }, []);
-  // Entrar no servidor. Outro usuário no mesmo aparelho começa do zero (nada da conta anterior fica).
-  async function signIn(username: string, password: string, remember: boolean) {
-    const r = await api.login(username.trim(), password, remember);
-    const owner = await Storage.getItem("dono-srv");
-    if (owner && owner !== String(r.id)) {
+  // Entrar no servidor. Outro usuário no mesmo aparelho começa do zero (nada da conta anterior fica);
+  // com lançamentos na fila, só depois de escolher descartá-los (QueueHeld).
+  async function signIn(
+    username: string,
+    password: string,
+    remember: boolean,
+    discard = false,
+  ) {
+    const [owner, ownerName] = await Promise.all([
+      Storage.getItem("dono-srv"),
+      Storage.getItem("dono-srv-nome"),
+    ]);
+    const { session: r, reset } = await openSession(
+      api,
+      [username.trim(), password, remember],
+      { owner, ownerName, waiting: current.current.queue.length, discard },
+    );
+    if (reset) {
       const { products } = await import("./seed");
       const fresh = migrate(null, null, products);
       await reseed(database.current!, fresh);
@@ -381,6 +397,7 @@ function useStore(stressMode: boolean) {
       await Storage.removeItem("sessao-srv");
     }
     await Storage.setItem("dono-srv", String(r.id));
+    await Storage.setItem("dono-srv-nome", r.fullName || r.user);
     setRemote(s);
     user(r.user);
   }
