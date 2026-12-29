@@ -98,6 +98,8 @@ public class SecurityConfig {
 
                 // Protected endpoints - Role-based access
                 .requestMatchers("/api/estoque/**").hasAnyRole(Role.ADMIN.name(), Role.OPERATOR.name(), Role.MANAGER.name())
+                // OPERATOR needs to read the catalog to move stock and build pedidos; only ADMIN/MANAGER change it.
+                .requestMatchers(HttpMethod.GET, "/api/produtos/**", "/api/marcas/**", "/api/linhas/**").hasAnyRole(Role.ADMIN.name(), Role.OPERATOR.name(), Role.MANAGER.name())
                 .requestMatchers("/api/produtos/**", "/api/marcas/**", "/api/linhas/**").hasAnyRole(Role.ADMIN.name(), Role.MANAGER.name())
                 // Magazines: anyone signed in can read them (salespeople show them to customers); only ADMIN/MANAGER upload/delete.
                 .requestMatchers(HttpMethod.GET, "/api/revistas/**").authenticated()

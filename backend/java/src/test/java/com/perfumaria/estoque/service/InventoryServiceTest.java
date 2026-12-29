@@ -2,6 +2,7 @@ package com.perfumaria.estoque.service;
 
 import com.perfumaria.estoque.model.*;
 import com.perfumaria.estoque.repository.LoteRepository;
+import com.perfumaria.estoque.repository.MovimentacaoEstoqueRepository;
 import com.perfumaria.estoque.repository.ProdutoRepository;
 import com.perfumaria.estoque.repository.UsuarioRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,12 +10,12 @@ import org.junit.jupiter.api.Test;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
-import org.springframework.boot.test.context.SpringBootTest;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -22,8 +23,8 @@ import static org.mockito.Mockito.*;
 /**
  * Unit tests for InventoryService.
  * Tests the encapsulation of FIFO/FEFO inventory logic.
+ * Pure Mockito unit test - no Spring context, no database needed.
  */
-@SpringBootTest
 class InventoryServiceTest {
 
     @InjectMocks
@@ -37,6 +38,9 @@ class InventoryServiceTest {
 
     @Mock
     private UsuarioRepository usuarioRepository;
+
+    @Mock
+    private MovimentacaoEstoqueRepository movimentacaoEstoqueRepository;
 
     private Produto produto;
     private Usuario usuario;
@@ -57,6 +61,9 @@ class InventoryServiceTest {
         usuario.setId(1L);
         usuario.setUsername("testuser");
         usuario.setRole(Usuario.Role.OPERATOR);
+
+        when(produtoRepository.findById(1L)).thenReturn(Optional.of(produto));
+        when(loteRepository.save(any(Lote.class))).thenAnswer(invocation -> invocation.getArgument(0));
     }
 
     @Test
@@ -98,8 +105,8 @@ class InventoryServiceTest {
         lote2.setDataValidade(LocalDate.now().plusDays(20));
         lote2.setStatus(Lote.StatusLote.ATIVO);
 
-        // Mock the repository to return lots ordered by expiration date (FEFO)
-        when(loteRepository.findActiveLotesByProdutoOrderByExpiration(1L))
+        // Mock the repository to return lots ordered by receipt date (FIFO)
+        when(loteRepository.findActiveLotesByProdutoOrderByReceiptAsc(1L))
                 .thenReturn(Arrays.asList(lote1, lote2));
 
         // Act
@@ -109,7 +116,7 @@ class InventoryServiceTest {
         assertTrue(resultado); // Should succeed
         // Verify that the lots were updated (in a real test with actual persistence)
         // Since we're mocking, we verify the interaction
-        verify(loteRepository, times(1)).findActiveLotesByProdutoOrderByExpiration(1L);
+        verify(loteRepository, times(1)).findActiveLotesByProdutoOrderByReceiptAsc(1L);
     }
 
     @Test
@@ -124,7 +131,7 @@ class InventoryServiceTest {
         lote1.setStatus(Lote.StatusLote.ATIVO);
 
         // Mock the repository to return lots with insufficient quantity
-        when(loteRepository.findActiveLotesByProdutoOrderByExpiration(1L))
+        when(loteRepository.findActiveLotesByProdutoOrderByReceiptAsc(1L))
                 .thenReturn(Arrays.asList(lote1));
 
         // Act
@@ -132,7 +139,11 @@ class InventoryServiceTest {
 
         // Assert
         assertFalse(resultado); // Should fail due to insufficient stock
-        verify(loteRepository, times(1)).findActiveLotesByProdutoOrderByExpiration(1L);
+        // A refused withdrawal must leave the stock exactly as it was.
+        assertEquals(3, lote1.getQuantidade());
+        assertEquals(Lote.StatusLote.ATIVO, lote1.getStatus());
+        verify(loteRepository, never()).save(any(Lote.class));
+        verifyNoInteractions(movimentacaoEstoqueRepository);
     }
 
     @Test
@@ -147,7 +158,7 @@ class InventoryServiceTest {
         lote1.setStatus(Lote.StatusLote.ATIVO);
 
         // Mock the repository to return lots with exactly enough quantity
-        when(loteRepository.findActiveLotesByProdutoOrderByExpiration(1L))
+        when(loteRepository.findActiveLotesByProdutoOrderByReceiptAsc(1L))
                 .thenReturn(Arrays.asList(lote1));
 
         // Act
@@ -155,7 +166,7 @@ class InventoryServiceTest {
 
         // Assert
         assertTrue(resultado); // Should succeed with exact amount
-        verify(loteRepository, times(1)).findActiveLotesByProdutoOrderByExpiration(1L);
+        verify(loteRepository, times(1)).findActiveLotesByProdutoOrderByReceiptAsc(1L);
     }
 
     @Test
