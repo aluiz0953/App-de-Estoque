@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { Erro, conflito, ehObjeto, inteiro, invalido, naoEncontrado, texto } from "../lib/erros";
+import { Erro, ROTULOS, conflito, ehObjeto, inteiro, invalido, naoEncontrado, texto } from "../lib/erros";
 import { id, lerCorpo, mapaUnico } from "../lib/http";
 import { agoraIso } from "../lib/tempo";
 import { GESTAO, LEITURA, autenticar, exigir, leituraComAuditor } from "../middleware";
@@ -86,8 +86,8 @@ produtos.post("/", exigir(...GESTAO), async (c) => {
   if (!(await c.env.DB.prepare("SELECT 1 FROM linhas WHERE id = ?").bind(linha).first())) throw invalido("Linha não encontrada");
   const v: Record<string, unknown> = { estoque_minimo: 0, estoque_maximo: 999999 };
   for (const [k, [col, f]] of Object.entries(CAMPOS)) if (b[k] !== undefined) v[col] = f(b[k]);
-  for (const obrigatorio of ["sku", "nome", "precoCustoCentavos", "precoVendaCentavos"])
-    if (b[obrigatorio] === undefined) throw invalido(`Campo obrigatório: ${obrigatorio}`);
+  for (const obrigatorio of ["sku", "nome", "precoCustoCentavos", "precoVendaCentavos"] as const)
+    if (b[obrigatorio] === undefined) throw invalido(`Campo obrigatório: ${ROTULOS[obrigatorio]}`);
   const agora = agoraIso();
   const cols = ["linha_id", ...Object.keys(v), "is_active", "created_at", "updated_at"];
   try {

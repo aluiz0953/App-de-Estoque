@@ -15,7 +15,7 @@ export const MAX_MUTACOES = 20;
 /** Lote de mutações offline, em ordem. Cada uma é idempotente por `id` e tem a sua própria transação. */
 sync.post("/mutacoes", async (c) => {
   const { dados } = await lerCorpo(c);
-  if (!Array.isArray(dados.mutacoes) || dados.mutacoes.length === 0) throw invalido("Informe mutacoes");
+  if (!Array.isArray(dados.mutacoes) || dados.mutacoes.length === 0) throw invalido("Nenhuma movimentação para sincronizar");
   if (dados.mutacoes.length > MAX_MUTACOES) throw invalido(`Máximo de ${MAX_MUTACOES} mutações por chamada`);
   const uid = c.get("sessao").usuarioId;
   const resultados: unknown[] = [];

@@ -3,7 +3,7 @@ import type { Bindings } from "../tipos";
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const GRUPOS: [string, string][] = [
-  ["ESTOQUE_CRITICO", "Estoque Crítico"],
+  ["ESTOQUE_CRITICO", "Estoque baixo"],
   ["VENCIMENTO_PROXIMO", "Próximos do Vencimento (próximos 30 dias)"],
   ["VENCIDO", "Produtos Vencidos"],
 ];
