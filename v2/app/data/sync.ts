@@ -4,8 +4,8 @@
 //   pull(): baixa catálogo, lotes, pedidos e movimentações → Pulled
 //   applyPull(): reconcilia por SKU (o servidor manda) sem perder o que ainda está na fila
 import { ApiError, type Api } from "./api.ts";
-import type { Lot, Movement, Order, Product } from "./fixtures.ts";
-import { NO_EXPIRY, type Event, type Store } from "./inventory.ts";
+import type { Movement, Order, Product, Receipt, Role } from "./fixtures.ts";
+import { change, NO_EXPIRY, type Event, type Store } from "./inventory.ts";
 import type { Table } from "./storage.ts";
 
 export const MAX_BATCH = 20; // limite de /api/sync/mutacoes
@@ -16,6 +16,12 @@ export const eventKey = (e: Event) =>
   `${e.at}-${e.action.type}-${e.sku}`.slice(0, 80);
 export const pendingOf = (queue: Event[]) => queue.filter((e) => !e.attention);
 export const attentionOf = (queue: Event[]) => queue.filter((e) => e.attention);
+export const receiptOf = ({ action: a, sku }: Event): Receipt[] =>
+  a.type === "romaneio"
+    ? a.items
+    : a.type === "entrada"
+      ? [{ sku, lot: a.lot }]
+      : [];
 
 // ---------------------------------------------------------------- mapeamentos
 export const reasonOut: Record<string, string> = {
@@ -71,6 +77,8 @@ const humanErr = (e: ApiError) =>
 export type Outcome = {
   done: string[];
   attention: Record<string, string>;
+  /** entrada recusada só em parte: posições das linhas que o servidor recusou */
+  refused: Record<string, number[]>;
   /** id local do pedido (instante) → id no servidor */
   orders: Record<number, number>;
   /** sku → id no servidor, descobertos durante o envio */
@@ -89,7 +97,13 @@ const isStock = (e: Event) =>
   ["romaneio", "entrada", "retirar"].includes(e.action.type);
 
 export async function push(api: Api, store: Store): Promise<Outcome> {
-  const out: Outcome = { done: [], attention: {}, orders: {}, sids: {} };
+  const out: Outcome = {
+    done: [],
+    attention: {},
+    refused: {},
+    orders: {},
+    sids: {},
+  };
   const sidOf = new Map<string, number>();
   for (const p of store.products) if (p.sid) sidOf.set(p.sku, p.sid);
   const orderSid = new Map<number, number>();
@@ -158,9 +172,7 @@ export async function push(api: Api, store: Store): Promise<Outcome> {
         const rows: any[] =
           a.type === "retirar"
             ? [{ sku: e.sku, qty: a.qty, reason: a.reason }]
-            : a.type === "romaneio"
-              ? a.items
-              : [{ sku: e.sku, lot: (a as { lot: Lot }).lot }];
+            : receiptOf(e);
         const ms: Mutation[] = [];
         for (let i = 0; i < rows.length; i++) {
           const r = rows[i];
@@ -238,9 +250,15 @@ export async function push(api: Api, store: Store): Promise<Outcome> {
         out.stop ??= "retry";
         break;
       }
-      const bad = rs.find((r) => r.estado === "CONFLITO");
-      if (bad) out.attention[key] = human(bad.codigo, bad.mensagem);
-      else out.done.push(key);
+      const bad = rs.flatMap((r, i) => (r.estado === "CONFLITO" ? [i] : []));
+      if (!bad.length) {
+        out.done.push(key);
+        continue;
+      }
+      out.attention[key] = [
+        ...new Set(bad.map((i) => human(rs[i].codigo, rs[i].mensagem))),
+      ].join(" ");
+      if (bad.length < rs.length) out.refused[key] = bad;
     }
   }
 
@@ -342,9 +360,15 @@ export function applyOutcome(store: Store, o: Outcome): Store {
   const queue = store.queue.flatMap((e) => {
     const k = eventKey(e);
     if (o.done.includes(k)) return [];
-    if (o.attention[k] && e.attention !== o.attention[k])
-      return [{ ...e, attention: o.attention[k] }];
-    return [e];
+    if (!o.attention[k] || e.attention) return [e];
+    // as linhas aceitas já estão no estoque: lançá-las de novo duplicaria
+    const lines = o.refused[k],
+      { action: a } = e;
+    const action =
+      lines && a.type === "romaneio"
+        ? { ...a, items: lines.map((i) => a.items[i]) }
+        : a;
+    return [{ ...e, action, attention: o.attention[k] }];
   });
   const hasOrders = Object.keys(o.orders).length > 0;
   const hasSids = Object.keys(o.sids).length > 0;
@@ -364,11 +388,64 @@ export function applyOutcome(store: Store, o: Outcome): Store {
   };
 }
 
-/** Descarta da fila o que o servidor recusou (ação explícita de quem usa o app). */
-export const discardAttention = (store: Store): Store => ({
-  ...store,
-  queue: pendingOf(store.queue),
-});
+/** Movimento que o aparelho registrou na hora por este lançamento (só das linhas que ainda estão nele). */
+const ownMovement = (m: Movement, { at, action: a }: Event) =>
+  !isServerMovement(m) &&
+  m.at === at &&
+  (a.type !== "romaneio" ||
+    a.items.some((i) => i.sku === m.sku && m.lots.includes(i.lot.code)));
+
+/** Tabelas que discardAttention/correct encolhem: grave com este `reset`. */
+export const REWRITTEN: Table[] = ["orders", "movements"];
+/** Descarta da fila um recusado, ou todos (ação explícita de quem usa o app). O saldo certo vem do próximo pull. */
+export function discardAttention(store: Store, key?: string): Store {
+  const gone = attentionOf(store.queue).filter(
+    (e) => !key || eventKey(e) === key,
+  );
+  return {
+    ...store,
+    queue: store.queue.filter((e) => !gone.includes(e)),
+    movements: store.movements.filter(
+      (m) => !gone.some((e) => ownMovement(m, e)),
+    ),
+    orders: store.orders.filter(
+      (o) =>
+        o.sid ||
+        !gone.some(
+          (e) => ["novo", "pedido"].includes(e.action.type) && e.at === o.id,
+        ),
+    ),
+  };
+}
+/** Troca o recusado pelo corrigido de uma vez: se o novo não passa, o recusado continua na fila. */
+export function correct(store: Store, key: string, event: Event, role: Role) {
+  if (!attentionOf(store.queue).some((e) => eventKey(e) === key))
+    throw Error("Este lançamento já foi corrigido ou descartado.");
+  return change(discardAttention(store, key), event, role);
+}
+/** Tela que corrige este lançamento, já preenchida. undefined = não há o que corrigir, só descartar. */
+export function correction(e: Event) {
+  const { action: a, sku } = e,
+    corrigir = eventKey(e);
+  switch (a.type) {
+    case "retirar":
+      return {
+        pathname: "/retirar",
+        params: {
+          corrigir,
+          sku,
+          motivo: a.reason,
+          quantidade: String(a.qty),
+        },
+      } as const;
+    case "romaneio":
+    case "entrada":
+      return { pathname: "/entrada", params: { corrigir } } as const;
+    case "novo":
+    case "pedido":
+      return { pathname: "/novo-pedido", params: { corrigir } } as const;
+  }
+}
 
 // ---------------------------------------------------------------- pull
 export type Pulled = {
@@ -534,14 +611,14 @@ export function applyPull(
   }
   let movements = store.movements;
   if (pulled.movements) {
-    const marks = new Set(store.queue.map((e) => e.at)); // movimentos otimistas de eventos ainda na fila
     const fresh = pulled.movements.map(mapMovement);
     const ids = new Set(fresh.map((m) => m.id));
     const older = store.movements.filter(
       (m) => isServerMovement(m) && !ids.has(m.id),
     );
-    const local = store.movements.filter(
-      (m) => !isServerMovement(m) && marks.has(m.at),
+    // movimentos otimistas de eventos ainda na fila
+    const local = store.movements.filter((m) =>
+      store.queue.some((e) => ownMovement(m, e)),
     );
     const next = [
       ...local,
