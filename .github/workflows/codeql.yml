@@ -2,9 +2,9 @@ name: CodeQL
 
 on:
   push:
-    branches: [master]
+    branches: [master, app-novo]
   pull_request:
-    branches: [master]
+    branches: [master, app-novo]
   schedule:
     # Weekly scan catches newly-disclosed vulnerabilities in unchanged code.
     - cron: '17 3 * * 1'
