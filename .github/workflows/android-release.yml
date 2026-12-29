@@ -1,7 +1,8 @@
-# Builds the signed Android APK and publishes it as a GitHub Release.
-# Release flow: bump "version" in frontend/mobile/package.json, merge, then push a tag with the same number:
-#   git tag v1.1.0 && git push origin v1.1.0
-# The app checks the latest release on start (src/services/updates.js) and offers the new APK.
+# Builds the signed Android APK of the v2 app and publishes it as a GitHub Release.
+# Release flow: bump "version" in v2/app/package.json (npm version --no-git-tag-version), merge, then push a tag
+# with the same number:
+#   git tag v2.1.0 && git push origin v2.1.0
+# The app checks the latest release on start (v2/app/data/updates.ts) and offers the new APK.
 name: Android release
 
 on:
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to (re)build, e.g. v1.1.0'
+        description: 'Tag to (re)build, e.g. v2.1.0'
         required: true
 
 permissions:
@@ -26,7 +27,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        working-directory: frontend/mobile
+        working-directory: v2/app
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
@@ -44,15 +45,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
-          cache-dependency-path: frontend/mobile/package-lock.json
+          cache-dependency-path: v2/app/package-lock.json
 
       - run: npm ci
+      - run: npm test
+      - run: npx tsc --noEmit
 
       - name: Release key
         env:
@@ -60,16 +62,37 @@ jobs:
         run: echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
 
       - name: Build APK
-        working-directory: frontend/mobile/android
         env:
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          npx expo prebuild --platform android --no-install
+          cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.jks" \
+            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/tico-e-tica-estoque-$TAG.apk"
+
+      # Android only installs over the current app when both APKs carry the same certificate.
+      - name: Same signature as the current release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cert() {
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$1" |
+              grep -m1 'certificate SHA-256'
+          }
+          mkdir "$RUNNER_TEMP/current"
+          gh release download --pattern '*.apk' --dir "$RUNNER_TEMP/current"
+          OLD=$(cert "$RUNNER_TEMP"/current/*.apk)
+          NEW=$(cert "$RUNNER_TEMP/tico-e-tica-estoque-$TAG.apk")
+          echo "current: $OLD"
+          echo "new:     $NEW"
+          test "$OLD" = "$NEW" || { echo "Different key: phones would refuse this update."; exit 1; }
 
       - name: Publish release
         env:
