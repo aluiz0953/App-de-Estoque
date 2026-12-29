@@ -47,7 +47,7 @@ sync.post("/mutacoes", async (c) => {
         id: mid,
         estado: !ok ? "CONFLITO" : r.replayed ? "DUPLICADA" : "APLICADA",
         http: r.status,
-        ...(ok ? {} : { codigo: corpo?.codigo, mensagem: corpo?.mensagem ?? corpo?.message }),
+        ...(ok ? {} : { codigo: corpo?.codigo, mensagem: corpo?.mensagem ?? corpo?.message, disponivel: corpo?.disponivel }),
         ...(ok && tipo === "ENTRADA" ? { recurso: { loteId: corpo?.id } } : {}),
       });
     } catch (e) {

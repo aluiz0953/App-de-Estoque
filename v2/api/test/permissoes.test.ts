@@ -23,6 +23,7 @@ const MATRIZ: [string, string, unknown, Papel[]][] = [
   ["GET", "/estoque/resumo", undefined, COM_AUDITOR],
   ["GET", "/estoque/movimentacoes/historico", undefined, COM_AUDITOR],
   ["GET", "/estoque/lotes/1", undefined, COM_AUDITOR],
+  ["GET", "/estoque/lotes", undefined, COM_AUDITOR],
   ["GET", "/estoque/disponibilidade/1", undefined, COM_AUDITOR],
   ["GET", "/estoque/movimentacoes", undefined, COM_AUDITOR],
   ["POST", "/estoque/saida/fefo", {}, ["ADMIN", "MANAGER", "OPERATOR"]],
