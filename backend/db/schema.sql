@@ -124,13 +124,9 @@ CREATE TABLE lotes (
     INDEX idx_numero_lote (numero_lote)
 ) ENGINE=InnoDB;
 
--- Insert some initial data for testing
--- Password hash below is a real bcrypt hash of "admin123" (dev/test credential only)
-INSERT INTO usuarios (username, password_hash, email, full_name, role) VALUES
-('admin', '$2a$10$nq27GoZJ/A5vgmVy2d73BO3WsxGNUGIDUYo8FQYGtvKmB55FQT.oq', 'admin@perfumaria.com', 'Administrador Sistema', 'ADMIN'),
-('operador1', '$2a$10$nq27GoZJ/A5vgmVy2d73BO3WsxGNUGIDUYo8FQYGtvKmB55FQT.oq', 'operador1@perfumaria.com', 'Operador Estoque', 'OPERATOR'),
-('gerente1', '$2a$10$nq27GoZJ/A5vgmVy2d73BO3WsxGNUGIDUYo8FQYGtvKmB55FQT.oq', 'gerente1@perfumaria.com', 'Gerente de Vendas', 'MANAGER');
-
+-- Sample catalog for local development. No account is created here: register one through the app and
+-- then, for the first administrator only, run:
+--   UPDATE usuarios SET role = 'ADMIN', is_active = TRUE WHERE username = '<your username>';
 INSERT INTO fornecedores (cnpj, razao_social, nome_fantasia, contato_principal, telefone, email, endereco, cidade, estado, cep) VALUES
 ('12.345.678/0001-90', 'Perfume Brasil Ltda.', 'Perfume Brasil', 'João Silva', '(11) 99999-1111', 'contato@perfumebrasil.com', 'Rua das Flores, 123', 'São Paulo', 'SP', '01234-567'),
 ('98.765.432/0001-10', 'Essências Finas S.A.', 'Essências Finas', 'Maria Oliveira', '(11) 88888-2222', 'vendas@essenciasfinas.com', 'Av. Paulista, 1000', 'São Paulo', 'SP', '01310-100');
@@ -155,15 +151,6 @@ INSERT INTO produtos (linha_id, sku, nome, descricao, barcode_ean13, preco_custo
 (4, 'DIOR-JADORE-50ML', 'Dior J''adore Eau de Parfum 50ml', 'Perfume floral feminino luxuoso', '7891234567893', 160.00, 380.00, 10.0, 5.0, 5.0, 150),
 (5, 'BOTICARIO-FLORATTA-100ML', 'Floratta Eau de Toilette 100ml', 'Fraudade floral feminina', '7891234567894', 25.00, 60.00, 9.0, 4.5, 4.5, 130),
 (6, 'BOTICARIO-MALBEC-50ML', 'Malbec Eau de Parfum 50ml', 'Fragrância amadeirada sofisticada', '7891234567895', 30.00, 75.00, 8.5, 4.0, 4.0, 110);
-
-INSERT INTO lotes (produto_id, numero_lote, quantidade, unidade_medida, data_fabricacao, data_validade, preco_custo_lote, fornecedor_id, localizacao_arquivo, status, criado_por) VALUES
-(1, 'LOTE-CHANEL-N5-001', 50, 'UNIDADE', '2024-01-15', '2027-01-15', 150.00, 1, 'Prateleira A1', 'ATIVO', 2),
-(1, 'LOTE-CHANEL-N5-002', 30, 'UNIDADE', '2024-03-20', '2027-03-20', 155.00, 1, 'Prateleira A1', 'ATIVO', 2),
-(2, 'LOTE-CHANEL-CHANCE-001', 25, 'UNIDADE', '2024-02-10', '2027-02-10', 120.00, 1, 'Prateleira A2', 'ATIVO', 2),
-(3, 'LOTE-DIOR-SAUVAGE-001', 40, 'UNIDADE', '2024-01-05', '2027-01-05', 180.00, 2, 'Prateleira B1', 'ATIVO', 2),
-(4, 'LOTE-DIOR-JADORE-001', 35, 'UNIDADE', '2024-02-28', '2027-02-28', 160.00, 2, 'Prateleira B2', 'ATIVO', 2),
-(5, 'LOTE-BOTICARIO-FLORATTA-001', 100, 'UNIDADE', '2024-03-01', '2026-09-01', 25.00, 2, 'Prateleira C1', 'ATIVO', 2),
-(6, 'LOTE-BOTICARIO-MALBEC-001', 75, 'UNIDADE', '2024-03-15', '2026-12-15', 30.00, 2, 'Prateleira C2', 'ATIVO', 2);
 
 -- Create indexes for better performance
 CREATE INDEX idx_usuarios_email ON usuarios(email);
