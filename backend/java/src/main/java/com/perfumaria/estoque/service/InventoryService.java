@@ -149,9 +149,14 @@ public class InventoryService {
 
     /**
      * Shared consumption logic: walks the given lots (already sorted by the caller's
-     * chosen strategy) and draws down quantity from each until satisfied or exhausted.
+     * chosen strategy) and draws down quantity from each until satisfied. All or nothing:
+     * if the lots don't cover the requested quantity, none of them is touched.
      */
     private boolean consumirLotes(List<Lote> lotesOrdenados, int quantidade) {
+        if (lotesOrdenados.stream().mapToLong(Lote::getQuantidade).sum() < quantidade) {
+            return false;
+        }
+
         int quantidadeRestante = quantidade;
 
         for (Lote lote : lotesOrdenados) {
@@ -175,7 +180,6 @@ public class InventoryService {
             loteRepository.save(lote);
         }
 
-        // If we still have quantity remaining, we don't have enough stock
         return quantidadeRestante == 0;
     }
 
