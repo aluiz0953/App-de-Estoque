@@ -1,4 +1,6 @@
+import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { ehFalhaDeGuarda } from "../src/servicos/estoque";
 import { contar, criarLote, criarProduto, limparBanco, qtds, req, tokenDe } from "./util";
 
 const FUTURO = "2030-01-01";
@@ -95,5 +97,13 @@ describe("disponibilidade e resumo", () => {
     await criarLote(p, { quantidade: 2, validade: "2020-01-01", custo: 400 }, uid);
     const r = await req(token, "GET", `/estoque/disponibilidade/${p}`);
     expect(r.json).toMatchObject({ quantidadeTotal: 7, quantidadeDisponivel: 5, quantidadeVencida: 2, valorTotalCustoCentavos: 2000, valorTotalVendaCentavos: 5000 });
+  });
+
+  // A corrida entre duas saídas só aparece em algumas máquinas: aqui a guarda falha de propósito.
+  it("reconhece a falha da guarda pelo erro que o D1 devolve", async () => {
+    const erro = await env.DB.prepare("INSERT INTO guarda_batch (ok) VALUES (0)").run().catch((e) => e);
+    expect(erro).toBeInstanceOf(Error);
+    expect(ehFalhaDeGuarda(erro)).toBe(true);
+    expect(ehFalhaDeGuarda(new Error("D1_ERROR: UNIQUE constraint failed: mutacoes_processadas.id"))).toBe(false);
   });
 });
