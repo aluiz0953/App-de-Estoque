@@ -8,6 +8,7 @@ import {
   useRef,
   useLayoutEffect,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import { View } from "react-native";
@@ -15,6 +16,9 @@ import { router, useLocalSearchParams } from "expo-router";
 import Search from "lucide-react-native/icons/search";
 import ScanBarcode from "lucide-react-native/icons/scan-barcode";
 import Trash2 from "lucide-react-native/icons/trash-2";
+import Eye from "lucide-react-native/icons/eye";
+import EyeOff from "lucide-react-native/icons/eye-off";
+import LockKeyhole from "lucide-react-native/icons/lock-keyhole";
 
 import { useSession, useToday, useProducts, useCommit } from "@/data/context";
 import {
@@ -137,6 +141,29 @@ export function Note({
       </T>
     </View>
   ) : null;
+}
+export function Password(props: ComponentProps<typeof Input>) {
+  const c = useColors(),
+    [show, toggle] = useState(false);
+  const Icon = show ? EyeOff : Eye;
+  return (
+    <Input
+      icon={LockKeyhole}
+      secureTextEntry={!show}
+      autoCapitalize="none"
+      autoCorrect={false}
+      end={
+        <Tap
+          style={ui.center}
+          label={(show ? "Ocultar " : "Mostrar ") + props.label?.toLowerCase()}
+          onPress={() => toggle(!show)}
+        >
+          <Icon size={s.page} color={c.secondary} />
+        </Tap>
+      }
+      {...props}
+    />
+  );
 }
 export function Choice({
   options,

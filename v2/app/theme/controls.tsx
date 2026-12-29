@@ -18,6 +18,7 @@ import {
   useCommit,
 } from "@/data/context";
 import { DEMO } from "@/data/config";
+import { roleNames } from "@/data/account";
 
 import { type Product } from "@/data/fixtures";
 import {
@@ -127,15 +128,7 @@ export function Sync() {
               </View>
             )}
             <T v="strong">
-              {account || "Ana"} ·{" "}
-              {
-                {
-                  ADMIN: "Administração",
-                  MANAGER: "Gerência",
-                  OPERATOR: "Operação",
-                  AUDITOR: "Auditoria",
-                }[role]
-              }
+              {account || "Ana"} · {roleNames[role]}
             </T>
             {!DEMO && !offline && (failed || attention.length > 0) && (
               <Button
