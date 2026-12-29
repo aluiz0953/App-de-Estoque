@@ -10,7 +10,13 @@ import ArrowDownLeft from "lucide-react-native/icons/arrow-down-left";
 import ArrowUpRight from "lucide-react-native/icons/arrow-up-right";
 import ShoppingBag from "lucide-react-native/icons/shopping-bag";
 import ChevronLeft from "lucide-react-native/icons/chevron-left";
-import { useQueue, useNetwork, useSession, useCommit } from "@/data/context";
+import {
+  toLogin,
+  useQueue,
+  useNetwork,
+  useSession,
+  useCommit,
+} from "@/data/context";
 import { DEMO } from "@/data/config";
 
 import { type Product } from "@/data/fixtures";
@@ -162,7 +168,7 @@ export function ConfirmLogout({ close }: { close: () => void }) {
   async function leave() {
     set(true);
     try {
-      if (await logout()) router.replace("/login");
+      if (await logout()) toLogin();
     } finally {
       close();
     }

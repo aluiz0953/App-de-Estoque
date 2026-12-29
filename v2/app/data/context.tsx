@@ -53,6 +53,11 @@ type Remote = {
   remember: boolean;
 };
 type SyncState = "idle" | "syncing" | "error";
+// Tira as telas abertas da pilha: o Voltar do Android não pode reabrir uma tela da conta que saiu.
+export function toLogin() {
+  if (router.canDismiss()) router.dismissAll();
+  router.replace("/login");
+}
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 import * as SplashScreen from "expo-splash-screen";
 function useStore(stressMode: boolean) {
@@ -339,7 +344,7 @@ function useStore(stressMode: boolean) {
     user("");
     confirmSave(0);
     toast("Sessão expirada. Entre de novo.");
-    router.replace("/login");
+    toLogin();
   }
   useEffect(() => {
     onUnauthorized(expire);
@@ -385,7 +390,9 @@ function useStore(stressMode: boolean) {
       await login("", false);
       return true;
     }
-    await sync_.current(true);
+    // sem nada para enviar, não espera baixar o catálogo só para sair
+    if (pendingOf(current.current.queue).length || job.current)
+      await sync_.current(true);
     if (pendingOf(current.current.queue).length) {
       confirmSave(0);
       toast("Há lançamentos sem enviar. Conecte-se para sair sem perdê-los.");
