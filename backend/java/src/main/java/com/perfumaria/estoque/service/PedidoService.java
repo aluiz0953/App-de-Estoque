@@ -80,7 +80,7 @@ public class PedidoService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Pedido confirmarPedido(Long id, Usuario usuario) {
-        Pedido pedido = pedidoRepository.findById(id)
+        Pedido pedido = pedidoRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new IllegalArgumentException("Pedido não encontrado: " + id));
         if (pedido.getStatus() != StatusPedido.PENDENTE) {
             throw new IllegalStateException("Apenas pedidos pendentes podem ser confirmados.");
@@ -108,7 +108,7 @@ public class PedidoService {
      */
     @Transactional
     public Pedido cancelarPedido(Long id) {
-        Pedido pedido = pedidoRepository.findById(id)
+        Pedido pedido = pedidoRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new IllegalArgumentException("Pedido não encontrado: " + id));
         if (pedido.getStatus() != StatusPedido.PENDENTE) {
             throw new IllegalStateException(
