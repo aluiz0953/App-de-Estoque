@@ -166,6 +166,7 @@ public class AuthController {
                     .body(Map.of("message", "A senha deve ter pelo menos " + MIN_PASSWORD_LENGTH + " caracteres."));
         }
 
+        usuario.setId(null); // registering always creates an account; with an id, save() would update an existing one
         usuario.setPasswordHash(passwordEncoder.encode(rawPassword));
         usuario.setRole(Usuario.Role.OPERATOR);
         usuario.setActive(false);
