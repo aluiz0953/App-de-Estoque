@@ -36,6 +36,7 @@ public class ClienteController {
 
     @PostMapping
     public Cliente createCliente(@RequestBody Cliente cliente) {
+        cliente.setId(null); // always create; with an id, save() would overwrite the existing record
         return clienteRepository.save(cliente);
     }
 

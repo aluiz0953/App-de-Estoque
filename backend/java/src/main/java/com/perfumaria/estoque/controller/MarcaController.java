@@ -52,6 +52,7 @@ public class MarcaController {
         if (marcaRepository.existsByNome(marca.getNome())) {
             return ResponseEntity.status(409).build();
         }
+        marca.setId(null); // always create; with an id, save() would overwrite the existing record
         return ResponseEntity.ok(marcaRepository.save(marca));
     }
 

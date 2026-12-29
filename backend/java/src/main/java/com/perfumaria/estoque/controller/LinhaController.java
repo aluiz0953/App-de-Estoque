@@ -47,6 +47,7 @@ public class LinhaController {
             return ResponseEntity.badRequest().build();
         }
         linha.setMarca(marca);
+        linha.setId(null); // always create; with an id, save() would overwrite the existing record
         return ResponseEntity.ok(linhaRepository.save(linha));
     }
 }
