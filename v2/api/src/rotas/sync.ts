@@ -31,12 +31,14 @@ sync.post("/mutacoes", async (c) => {
       const payload: Record<string, unknown> = ehObjeto(m.payload) ? { ...m.payload, ocorridoEm: m.ocorridoEm ?? m.payload.ocorridoEm } : {};
       const estrategia = tipo === "SAIDA" ? estrategiaDe(payload.estrategia) : null;
       const caminho = tipo === "ENTRADA" ? "/api/estoque/entrada" : `/api/estoque/saida/${estrategia === "FIFO" ? "fifo" : "fefo"}`;
+      // detalhe fica fora do hash: um evento que o app 2.1.0 já enviou sem ele pode ser reenviado depois da atualização
+      const { detalhe: _, ...semDetalhe } = payload;
       const idem: Idem = {
         id: mid,
         usuarioId: uid,
         metodo: "POST",
         caminho,
-        hash: await sha256Hex(`POST ${caminho}\n${JSON.stringify(payload)}`),
+        hash: await sha256Hex(`POST ${caminho}\n${JSON.stringify(semDetalhe)}`),
       };
       const r = await comIdem(c.env.DB, idem, () =>
         tipo === "ENTRADA" ? entrada(c.env.DB, uid, payload, idem) : saida(c.env.DB, uid, payload, estrategia!, idem),

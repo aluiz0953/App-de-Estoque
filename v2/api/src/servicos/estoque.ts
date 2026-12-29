@@ -137,7 +137,7 @@ type Plano =
 export async function montarSaida(
   db: D1Database,
   usuarioId: number,
-  p: { produtoId: number; quantidade: number; motivo: string; estrategia: Estrategia; ocorrido: string | null },
+  p: { produtoId: number; quantidade: number; motivo: string; detalhe: string | null; estrategia: Estrategia; ocorrido: string | null },
 ): Promise<Plano> {
   const vencido = p.motivo === "VENCIDO";
   const estrategia = vencido ? "FEFO" : p.estrategia;
@@ -185,10 +185,10 @@ export async function montarSaida(
   stmts.push(
     db
       .prepare(
-        `INSERT INTO movimentacoes_estoque (produto_id, tipo, quantidade, estrategia, motivo, data_movimentacao, ocorrido_em, usuario_id)
-         VALUES (?, 'SAIDA', ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO movimentacoes_estoque (produto_id, tipo, quantidade, estrategia, motivo, detalhe, data_movimentacao, ocorrido_em, usuario_id)
+         VALUES (?, 'SAIDA', ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .bind(p.produtoId, p.quantidade, estrategia, p.motivo, agora, p.ocorrido, usuarioId),
+      .bind(p.produtoId, p.quantidade, estrategia, p.motivo, p.detalhe, agora, p.ocorrido, usuarioId),
   );
   return { ok: true, stmts, consumidos };
 }
@@ -198,11 +198,12 @@ export async function saida(db: D1Database, usuarioId: number, b: unknown, estra
   const produtoId = inteiro(b.produtoId, "produtoId", 1);
   const quantidade = inteiro(b.quantidade, "quantidade", 1);
   const motivo = oneOf(b.motivo, MOTIVOS_SAIDA, "motivo");
+  const detalhe = texto(b.detalhe, "detalhe", 50, false);
   const ocorrido = normalizarOcorrido(b.ocorridoEm);
   if (!(await db.prepare("SELECT 1 FROM produtos WHERE id = ?").bind(produtoId).first())) throw naoEncontrado("Produto não encontrado");
 
   for (let tentativa = 1; tentativa <= 3; tentativa++) {
-    const plano = await montarSaida(db, usuarioId, { produtoId, quantidade, motivo, estrategia, ocorrido });
+    const plano = await montarSaida(db, usuarioId, { produtoId, quantidade, motivo, detalhe, estrategia, ocorrido });
     if (!plano.ok)
       return {
         status: 409,
@@ -287,6 +288,7 @@ export function paraMov(r: Record<string, any>) {
     quantidade: r.quantidade,
     estrategia: r.estrategia,
     motivo: r.motivo,
+    detalhe: r.detalhe,
     dataMovimentacao: r.data_movimentacao,
     ocorridoEm: r.ocorrido_em,
     usuario: r.usuario_id ? { id: r.usuario_id, username: r.username, fullName: r.full_name } : null,

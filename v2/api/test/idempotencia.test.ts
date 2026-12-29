@@ -89,6 +89,25 @@ describe("Idempotency-Key", () => {
     expect(await contar("lotes")).toBe(2);
   });
 
+  it("detalhe da saída: gravado e devolvido no histórico; evento já enviado sem ele volta DUPLICADA", async () => {
+    const { token, id: uid } = await tokenDe("OPERATOR");
+    const p = await criarProduto();
+    await criarLote(p, { quantidade: 10, validade }, uid);
+    const ocorridoEm = new Date().toISOString();
+    const enviar = (id: string, extra: object) =>
+      req(token, "POST", "/sync/mutacoes", { mutacoes: [{ id, tipo: "SAIDA", ocorridoEm, payload: { produtoId: p, quantidade: 1, motivo: "OUTRO", ...extra } }] });
+    expect((await enviar("d-1", {})).json.resultados[0].estado).toBe("APLICADA"); // app 2.1.0
+    expect((await enviar("d-1", { detalhe: "Brinde" })).json.resultados[0]).toMatchObject({ estado: "DUPLICADA", http: 200 });
+    expect((await enviar("d-1", { detalhe: "Brinde", quantidade: 2 })).json.resultados[0]).toMatchObject({ estado: "CONFLITO", http: 422 });
+    expect((await enviar("d-2", { detalhe: "  Uso interno " })).json.resultados[0].estado).toBe("APLICADA");
+    expect((await enviar("d-3", { detalhe: "x".repeat(51) })).json.resultados[0]).toMatchObject({ estado: "CONFLITO", http: 400 });
+    expect((await enviar("d-4", { detalhe: 5 })).json.resultados[0]).toMatchObject({ estado: "CONFLITO", http: 400 });
+    expect((await req(token, "POST", "/estoque/saida/fefo", { produtoId: p, quantidade: 1, motivo: "OUTRO", detalhe: "Brinde" })).status).toBe(200);
+    const h = await req(token, "GET", "/estoque/movimentacoes/historico");
+    expect(h.json.content.map((m: any) => m.detalhe)).toEqual(["Brinde", "Uso interno", null]);
+    expect((await qtds(p))[0].quantidade).toBe(7);
+  });
+
   it("sync recusa mais de 20 mutações por chamada", async () => {
     const { token } = await tokenDe("OPERATOR");
     const mutacoes = Array.from({ length: 21 }, (_, i) => ({ id: `x${i}`, tipo: "SAIDA", payload: {} }));
