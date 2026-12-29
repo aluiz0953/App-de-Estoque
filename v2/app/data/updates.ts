@@ -10,16 +10,16 @@ function newer(a: string, b: string) {
   const i = [0, 1, 2].find((i) => (x[i] ?? 0) !== (y[i] ?? 0));
   return i !== undefined && (x[i] ?? 0) > (y[i] ?? 0);
 }
-/** Nunca lança: sem resposta do GitHub o app segue como está e procura de novo depois. */
+/** Nunca lança. null: já está na última versão. undefined: não deu para saber (sem internet, limite do GitHub). */
 export async function findUpdate(
   current: string,
   get: (
     url: string,
   ) => Promise<{ ok: boolean; json: () => Promise<any> }> = fetch,
-): Promise<Update | null> {
+): Promise<Update | null | undefined> {
   try {
     const res = await get(RELEASES);
-    if (!res.ok) return null;
+    if (!res.ok) return undefined;
     const release = await res.json();
     const version = release.tag_name.replace(/^v/, "");
     const apk = release.assets.find((a: { name: string }) =>
@@ -29,6 +29,6 @@ export async function findUpdate(
       ? { version, url: apk.browser_download_url }
       : null;
   } catch {
-    return null;
+    return undefined;
   }
 }

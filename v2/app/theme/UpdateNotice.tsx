@@ -18,6 +18,7 @@ export function UpdateNotice() {
       last.current = Date.now();
       const update = await findUpdate(Constants.expoConfig?.version ?? "0");
       if (update) set(update);
+      else if (update === undefined) last.current = 0; // falhou: tenta de novo na próxima volta ao app
     };
     void look();
     const sub = AppState.addEventListener("change", (state) => {

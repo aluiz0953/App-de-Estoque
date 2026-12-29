@@ -23,10 +23,13 @@ test("avisa só quando a release tem APK e é mais nova", async () => {
   assert.equal(await find("2.1.0", release("v2.0.9")), null);
   assert.equal(await find("2.0.0", release("v2.0.1", "notas.txt")), null);
 });
-test("sem internet, limite do GitHub ou resposta estranha: segue sem aviso", async () => {
-  assert.equal(await find("2.0.0", Error("sem rede")), null);
-  assert.equal(await find("2.0.0", { message: "rate limit" }, false), null);
-  assert.equal(await find("2.0.0", {}), null);
+test("sem internet, limite do GitHub ou resposta estranha: undefined, para tentar de novo sem esperar uma hora", async () => {
+  assert.equal(await find("2.0.0", Error("sem rede")), undefined);
+  assert.equal(
+    await find("2.0.0", { message: "rate limit" }, false),
+    undefined,
+  );
+  assert.equal(await find("2.0.0", {}), undefined);
 });
 test("versão e versionCode saem do package.json, e o código sempre cresce", () => {
   const config = require("../app.config.js");

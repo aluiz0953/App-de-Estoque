@@ -70,29 +70,45 @@ jobs:
           npx expo prebuild --platform android --no-install
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon \
-            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.jks" \
-            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
-            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/tico-e-tica-estoque-$TAG.apk"
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
+          # v2.0.0 went out signed with the public debug key of the Expo template. The APK carries the proof of
+          # rotation from that key to ours, so Android 9+ updates in place and from then on accepts only our key.
+          # Android 7 and 8 do not know rotation and keep checking the old signature.
+          # Keep signing this way: phones still on v2.0.0 need the proof.
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          OLD_KEY=(--ks app/debug.keystore --ks-key-alias androiddebugkey --ks-pass pass:android)
+          NEW_KEY=(--ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$ANDROID_KEY_ALIAS"
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD)
+          "$APKSIGNER" rotate --out "$RUNNER_TEMP/lineage" \
+            --old-signer "${OLD_KEY[@]}" --new-signer "${NEW_KEY[@]}"
+          "$APKSIGNER" sign --lineage "$RUNNER_TEMP/lineage" --rotation-min-sdk-version 28 \
+            --out "$RUNNER_TEMP/tico-e-tica-estoque-$TAG.apk" \
+            "${OLD_KEY[@]}" --next-signer "${NEW_KEY[@]}" \
+            app/build/outputs/apk/release/app-release.apk
 
-      # Android only installs over the current app when both APKs carry the same certificate.
-      - name: Same signature as the current release
+      # Android only installs over the current app when its certificate is in the new APK's lineage.
+      - name: Installs over the current release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cert() {
-            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$1" |
-              grep -m1 'certificate SHA-256'
-          }
-          mkdir "$RUNNER_TEMP/current"
-          gh release download --pattern '*.apk' --dir "$RUNNER_TEMP/current"
-          OLD=$(cert "$RUNNER_TEMP"/current/*.apk)
-          NEW=$(cert "$RUNNER_TEMP/tico-e-tica-estoque-$TAG.apk")
-          echo "current: $OLD"
-          echo "new:     $NEW"
-          test "$OLD" = "$NEW" || { echo "Different key: phones would refuse this update."; exit 1; }
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          APK="$RUNNER_TEMP/tico-e-tica-estoque-$TAG.apk"
+          digests() { grep -oE 'certificate SHA-256 digest: [0-9a-f]{64}' | grep -oE '[0-9a-f]{64}' | sort -u; }
+          "$APKSIGNER" verify --print-certs "$APK"
+          "$(dirname "$APKSIGNER")/aapt2" dump badging "$APK" | grep -E '^package|^native-code'
+          CURRENT=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[]
+            | select((.draft or .prerelease) | not)
+            | select(.tag_name != env.TAG)
+            | select(any(.assets[]; .name | endswith(".apk")))][0].tag_name')
+          gh release download "$CURRENT" --pattern '*.apk' --dir "$RUNNER_TEMP/current"
+          OLD=$("$APKSIGNER" verify --print-certs "$RUNNER_TEMP"/current/*.apk | digests)
+          NEW=$("$APKSIGNER" lineage --in "$APK" --print-certs | digests)
+          echo "current ($CURRENT): $OLD"
+          echo "new lineage: $NEW"
+          test -n "$OLD"
+          for d in $OLD; do
+            grep -q "$d" <<< "$NEW" || { echo "Different key: phones would refuse this update."; exit 1; }
+          done
 
       - name: Publish release
         env:
