@@ -1,5 +1,6 @@
 package com.perfumaria.estoque.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
 
@@ -48,6 +49,12 @@ public class MovimentacaoEstoque {
     @JoinColumn(name = "usuario_id")
     private Usuario usuario;
 
+    // Sent by the app's offline queue (Idempotency-Key header) so that resending an action whose
+    // reply was lost doesn't move the stock twice. Null for every other movement.
+    @JsonIgnore
+    @Column(name = "chave_idempotencia", length = 64, unique = true)
+    private String chaveIdempotencia;
+
     public MovimentacaoEstoque() {}
 
     public MovimentacaoEstoque(Produto produto, TipoMovimentacao tipo, int quantidade, String estrategia,
@@ -83,6 +90,9 @@ public class MovimentacaoEstoque {
 
     public Usuario getUsuario() { return usuario; }
     public void setUsuario(Usuario usuario) { this.usuario = usuario; }
+
+    public String getChaveIdempotencia() { return chaveIdempotencia; }
+    public void setChaveIdempotencia(String chaveIdempotencia) { this.chaveIdempotencia = chaveIdempotencia; }
 
     public enum TipoMovimentacao {
         ENTRADA, SAIDA

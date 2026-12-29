@@ -1,6 +1,7 @@
 package com.perfumaria.estoque.repository;
 
 import com.perfumaria.estoque.model.Produto;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
 import org.springframework.data.rest.core.annotation.RepositoryRestResource;
@@ -14,6 +15,11 @@ import java.util.Optional;
  */
 @RepositoryRestResource(exported = false) // ProdutoController already fronts this at /api/produtos with proper margin logic
 public interface ProdutoRepository extends JpaRepository<Produto, Long> {
+
+    /** Holds the product's row until the transaction ends, so stock changes to it run one at a time. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Produto p WHERE p.id = :id")
+    Optional<Produto> findByIdForUpdate(@Param("id") Long id);
 
     List<Produto> findByLinhaId(Long linhaId);
 

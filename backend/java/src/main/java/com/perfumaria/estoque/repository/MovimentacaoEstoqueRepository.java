@@ -13,6 +13,8 @@ import java.util.List;
 public interface MovimentacaoEstoqueRepository extends JpaRepository<MovimentacaoEstoque, Long>,
         JpaSpecificationExecutor<MovimentacaoEstoque> {
 
+    boolean existsByChaveIdempotencia(String chaveIdempotencia);
+
     List<MovimentacaoEstoque> findByTipoAndDataMovimentacaoBetween(
             TipoMovimentacao tipo, LocalDateTime inicio, LocalDateTime fim);
 }

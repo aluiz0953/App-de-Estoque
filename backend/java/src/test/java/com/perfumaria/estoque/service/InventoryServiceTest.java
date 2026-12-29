@@ -7,6 +7,7 @@ import com.perfumaria.estoque.repository.ProdutoRepository;
 import com.perfumaria.estoque.repository.UsuarioRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
@@ -328,5 +329,35 @@ class InventoryServiceTest {
         // Assert
         assertEquals(0, processados);
         verify(loteRepository, never()).save(any(Lote.class));
+    }
+
+    @Test
+    void retirada_travaOProdutoAntesDeLerOsLotes() {
+        inventoryService.retirarEstoqueFIFO(1L, 5, MovimentacaoEstoque.MotivoMovimentacao.VENDA, usuario);
+
+        InOrder ordem = inOrder(produtoRepository, loteRepository);
+        ordem.verify(produtoRepository).findByIdForUpdate(1L);
+        ordem.verify(loteRepository).findActiveLotesByProdutoOrderByReceiptAsc(1L);
+    }
+
+    @Test
+    void retiradaReenviada_naoBaixaOEstoqueDeNovo() {
+        when(movimentacaoEstoqueRepository.existsByChaveIdempotencia("fila-1")).thenReturn(true);
+
+        assertTrue(inventoryService.retirarEstoqueFIFO(
+                1L, 5, MovimentacaoEstoque.MotivoMovimentacao.VENDA, usuario, "fila-1"));
+
+        verifyNoInteractions(loteRepository);
+        verify(movimentacaoEstoqueRepository, never()).save(any());
+    }
+
+    @Test
+    void entradaReenviada_naoCriaOutroLote() {
+        when(movimentacaoEstoqueRepository.existsByChaveIdempotencia("fila-2")).thenReturn(true);
+
+        assertNull(inventoryService.adicionarEstoque(1L, "LOTE-1", 5, LocalDate.now().plusDays(30), 50.0,
+                null, null, MovimentacaoEstoque.MotivoMovimentacao.COMPRA_RECEBIDA, usuario, "fila-2"));
+
+        verify(loteRepository, never()).save(any());
     }
 }

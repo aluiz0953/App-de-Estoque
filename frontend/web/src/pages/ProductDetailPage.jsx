@@ -1,4 +1,5 @@
 import React from 'react';
+import { useSelector } from 'react-redux';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useFetchProductById } from '../hooks/useFetchProductById';
 import { useFetchProductLotes } from '../hooks/useFetchProductLotes';
@@ -17,6 +18,7 @@ const BackLink = ({ onClick }) => (
 const ProductDetailPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const role = useSelector((state) => state.auth.user?.role);
 
   const { data: product, isLoading: isLoadingProduct, error: errorProduct } = useFetchProductById(id);
   const { data: lotes, isLoading: isLoadingLotes, error: errorLotes } = useFetchProductLotes(id);
@@ -56,9 +58,11 @@ const ProductDetailPage = () => {
     <main className="mx-auto max-w-[1180px] px-5 py-6 md:px-9 md:py-8">
       <BackLink onClick={() => navigate(-1)} />
       <PageHead title={product.nome} meta={`${product.linha?.marca?.nome || 'Marca não informada'} · ${product.linha?.nome || 'Linha não informada'}`}>
-        <button onClick={() => navigate(`/produtos/${id}/editar`)} className="btn btn-primary">
-          <span className="mdi mdi-pencil-outline text-[16px]" aria-hidden="true" /> Editar
-        </button>
+        {(role === 'ADMIN' || role === 'MANAGER') && (
+          <button onClick={() => navigate(`/produtos/${id}/editar`)} className="btn btn-primary">
+            <span className="mdi mdi-pencil-outline text-[16px]" aria-hidden="true" /> Editar
+          </button>
+        )}
       </PageHead>
 
       <div className="sheet grid grid-cols-1 gap-x-10 gap-y-8 p-6 md:grid-cols-3">

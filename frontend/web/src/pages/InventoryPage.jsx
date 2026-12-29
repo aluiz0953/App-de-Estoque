@@ -26,6 +26,7 @@ const InventoryPage = () => {
 
   const [searchParams] = useSearchParams(); // the top bar search lands here as ?busca=
   const role = useSelector((state) => state.auth.user?.role);
+  const canEdit = role === 'ADMIN' || role === 'MANAGER';
   const [filters, setFilters] = useState({ tipoProduto: '', linha: '', fragrancia: '', searchTerm: searchParams.get('busca') || '' });
   const [activeTab, setActiveTab] = useState('Todas');
   const [stockFilter, setStockFilter] = useState('Todos');
@@ -97,7 +98,7 @@ const InventoryPage = () => {
         <button onClick={handleClearFilters} className="btn btn-quiet">
           Limpar filtros
         </button>
-        {(role === 'ADMIN' || role === 'MANAGER') && (
+        {canEdit && (
           <Link to="/produtos/novo" className="btn btn-primary lg:hidden">
             <span className="mdi mdi-plus text-[16px]" aria-hidden="true" /> Novo produto
           </Link>
@@ -230,13 +231,15 @@ const InventoryPage = () => {
                     >
                       <span className="mdi mdi-eye-outline text-[16px]" aria-hidden="true" />
                     </button>
-                    <button
-                      onClick={() => navigate(`/produtos/${product.id}/editar`)}
-                      aria-label={`Editar ${product.nome}`}
-                      className="grid h-8 w-8 place-items-center rounded-md text-muted transition-colors duration-150 hover:bg-black/5 hover:text-ink"
-                    >
-                      <span className="mdi mdi-pencil-outline text-[16px]" aria-hidden="true" />
-                    </button>
+                    {canEdit && (
+                      <button
+                        onClick={() => navigate(`/produtos/${product.id}/editar`)}
+                        aria-label={`Editar ${product.nome}`}
+                        className="grid h-8 w-8 place-items-center rounded-md text-muted transition-colors duration-150 hover:bg-black/5 hover:text-ink"
+                      >
+                        <span className="mdi mdi-pencil-outline text-[16px]" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
