@@ -5,7 +5,7 @@
 //   applyPull(): reconcilia por SKU (o servidor manda) sem perder o que ainda está na fila
 import { ApiError, type Api } from "./api.ts";
 import type { Lot, Movement, Order, Product } from "./fixtures.ts";
-import type { Event, Store } from "./inventory.ts";
+import { NO_EXPIRY, type Event, type Store } from "./inventory.ts";
 import type { Table } from "./storage.ts";
 
 export const MAX_BATCH = 20; // limite de /api/sync/mutacoes
@@ -84,7 +84,6 @@ type Mutation = {
   tipo: "ENTRADA" | "SAIDA";
   payload: Record<string, unknown>;
   ocorridoEm: string;
-  owner: string;
 };
 const isStock = (e: Event) =>
   ["romaneio", "entrada", "retirar"].includes(e.action.type);
@@ -129,21 +128,24 @@ export async function push(api: Api, store: Store): Promise<Outcome> {
     clients.set(k, id);
     return id;
   }
-  /** Decide o destino do erro: parar e tentar depois, ou marcar "atenção" sem perder o dado. */
-  function fail(keys: string[], e: unknown) {
-    if (e instanceof Skip) for (const k of keys) out.attention[k] = e.message;
-    else if (!(e instanceof ApiError))
+  /** Decide o destino do erro: parar e tentar depois, ou devolver o motivo da recusa. */
+  function refusal(e: unknown) {
+    if (e instanceof Skip) return e.message;
+    if (!(e instanceof ApiError))
       out.stop = "retry"; // erro inesperado: nunca descarta
     else if (e.kind === "unauthorized") out.stop = "unauthorized";
     else if (e.transient)
       out.stop =
         e.kind === "network" || e.kind === "timeout" ? "offline" : "retry";
     else
-      for (const k of keys)
-        out.attention[k] =
-          e.kind === "forbidden"
-            ? "Seu perfil não permite esta ação."
-            : humanErr(e);
+      return e.kind === "forbidden"
+        ? "Seu perfil não permite esta ação."
+        : humanErr(e);
+  }
+  /** Recusado: marca "atenção" sem perder o dado. */
+  function fail(key: string, e: unknown) {
+    const text = refusal(e);
+    if (text) out.attention[key] = text;
   }
 
   async function stock(run: Event[]) {
@@ -167,13 +169,16 @@ export async function push(api: Api, store: Store): Promise<Outcome> {
             id: `${key}#${i}`,
             tipo: a.type === "retirar" ? "SAIDA" : "ENTRADA",
             ocorridoEm: new Date(e.at).toISOString(),
-            owner: key,
             payload:
               a.type === "retirar"
                 ? {
                     produtoId,
                     quantidade: r.qty,
                     motivo: reasonOut[r.reason] ?? "OUTRO",
+                    // o servidor só tem "OUTRO" para estes: o nome escolhido vai junto
+                    ...(reasonOut[r.reason] === "OUTRO" && {
+                      detalhe: r.reason,
+                    }),
                   }
                 : {
                     produtoId,
@@ -188,24 +193,41 @@ export async function push(api: Api, store: Store): Promise<Outcome> {
         mine.set(key, ms);
         mutations.push(...ms);
       } catch (err) {
-        fail([key], err);
+        fail(key, err);
         if (out.stop) return;
       }
     }
     const result = new Map<string, any>();
-    for (let i = 0; i < mutations.length && !out.stop; i += MAX_BATCH) {
-      const chunk = mutations.slice(i, i + MAX_BATCH);
+    async function send(chunk: Mutation[]) {
       try {
         const res = await api.post<{ resultados: any[] }>(
           "/api/sync/mutacoes",
-          { mutacoes: chunk.map(({ owner: _o, ...m }) => m) },
+          { mutacoes: chunk },
           // a própria chamada é idempotente por mutação; o lote não precisa de chave
         );
         for (const r of res.resultados) result.set(r.id, r);
       } catch (err) {
-        fail([...new Set(chunk.map((m) => m.owner))], err);
+        const mensagem = refusal(err);
+        if (mensagem)
+          for (const m of chunk)
+            result.set(m.id, { estado: "CONFLITO", mensagem });
+        return;
       }
+      // A 2.1.0 pode ter enviado esta retirada sem `detalhe` e perdido a resposta: repete o corpo que ela mandou.
+      const old = chunk.filter(
+        (m) =>
+          m.payload.detalhe &&
+          result.get(m.id)?.codigo === "IDEMPOTENCY_KEY_REUTILIZADA",
+      );
+      if (!old.length) return;
+      for (const m of old) {
+        delete m.payload.detalhe;
+        result.delete(m.id);
+      }
+      await send(old);
     }
+    for (let i = 0; i < mutations.length && !out.stop; i += MAX_BATCH)
+      await send(mutations.slice(i, i + MAX_BATCH));
     for (const e of run) {
       const key = eventKey(e);
       const ms = mine.get(key);
@@ -282,7 +304,7 @@ export async function push(api: Api, store: Store): Promise<Outcome> {
       }
       out.done.push(key);
     } catch (err) {
-      fail([key], err);
+      fail(key, err);
     }
   }
 
@@ -356,14 +378,6 @@ export type Pulled = {
   movements: any[] | null;
 };
 
-async function pool<T>(items: T[], size: number, fn: (x: T) => Promise<void>) {
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(size, items.length) }, async () => {
-      while (next < items.length) await fn(items[next++]);
-    }),
-  );
-}
 const optional = async <T>(f: () => Promise<T>): Promise<T | null> => {
   try {
     return await f();
@@ -377,17 +391,12 @@ export async function pull(
   api: Api,
   known: Set<string> = new Set(),
 ): Promise<Pulled> {
-  const products = await api.get<any[]>("/api/produtos", {
-    incluirInativos: true,
-  });
+  const [products, stock] = await Promise.all([
+    api.get<any[]>("/api/produtos", { incluirInativos: true }),
+    api.get<any[]>("/api/estoque/lotes"),
+  ]);
   const lots: Record<number, any[]> = {};
-  await pool(
-    products.filter((p) => p.quantidadeTotal > 0),
-    5,
-    async (p) => {
-      lots[p.id] = await api.get<any[]>("/api/estoque/lotes/" + p.id);
-    },
-  );
+  for (const l of stock) (lots[l.produtoId] ??= []).push(l);
   const orders = await optional(async () => {
     const all: any[] = [];
     for (let page = 0; page < 5; page++) {
@@ -449,7 +458,7 @@ export function mapProduct(sp: any, lots: any[] = [], ex?: Product): Product {
     shape: ex?.shape ?? shapeOf(sp.sku),
     lots: lots.map((l) => ({
       code: l.numeroLote,
-      expiry: l.dataValidade,
+      expiry: l.dataValidade ?? NO_EXPIRY,
       qty: l.quantidade,
       cost: (l.precoCustoLoteCentavos ?? 0) / 100,
     })),
@@ -469,7 +478,7 @@ export function mapMovement(m: any): Movement {
     id: "s" + m.id,
     sku: m.produto.sku,
     qty,
-    reason: reasonIn[m.motivo] ?? m.motivo,
+    reason: m.detalhe || (reasonIn[m.motivo] ?? m.motivo),
     at: Date.parse(m.ocorridoEm ?? m.dataMovimentacao),
     by: m.usuario?.fullName || m.usuario?.username || "Servidor",
     lots: [],

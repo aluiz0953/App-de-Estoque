@@ -3,6 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createClient, ApiError } = require("../data/api.ts");
 const S = require("../data/sync.ts");
+const I = require("../data/inventory.ts");
 
 const res = (status, body, headers = {}) => ({
   status,
@@ -554,19 +555,113 @@ test("pedidos e movimentações: servidor substitui; o que só existe local (fil
   assert.equal(r.store.movements[2].at, Date.parse("2026-12-16T09:00:00.000Z"));
 });
 
-test("pull baixa lotes só dos produtos com saldo e tolera 403 em pedidos/movimentações", async () => {
+test("pull busca todos os lotes numa chamada só, com 290 produtos em estoque, e tolera 403 em pedidos/movimentações", async () => {
+  const ids = Array.from({ length: 290 }, (_, i) => i + 1);
   const { api, calls } = client(({ path }) => {
     if (path === "/api/produtos")
-      return res(200, [sp("A", 1, { quantidadeTotal: 3 }), sp("B", 2)]);
-    if (path === "/api/estoque/lotes/1")
-      return res(200, [
-        { numeroLote: "L", dataValidade: "2030-01-01", quantidade: 3 },
-      ]);
+      return res(
+        200,
+        // quantidadeTotal só conta lote ATIVO: o produto 1 tem saldo, mas todo vencido
+        ids.map((id) =>
+          sp("P" + id, id, { quantidadeTotal: id === 1 ? 0 : 3 }),
+        ),
+      );
+    if (path === "/api/estoque/lotes")
+      return res(
+        200,
+        ids.map((id) => ({
+          produtoId: id,
+          numeroLote: "L" + id,
+          quantidade: 3,
+          dataValidade: id === 1 ? "2020-01-01" : "2030-01-01",
+          precoCustoLoteCentavos: null,
+        })),
+      );
     return res(403, { message: "Seu perfil não permite" });
   });
   const p = await S.pull(api);
   assert.equal(p.orders, null);
   assert.equal(p.movements, null);
-  assert.deepEqual(Object.keys(p.lots), ["1"]);
-  assert.ok(!calls.some((c) => c.path === "/api/estoque/lotes/2"));
+  assert.deepEqual(
+    calls.filter((c) => c.path.includes("lotes")).map((c) => c.path),
+    ["/api/estoque/lotes"],
+  );
+  assert.equal(calls.length, 4);
+  const { products } = S.applyPull(store([], []), p).store;
+  assert.equal(products.length, 290);
+  assert.ok(products.every((x) => x.lots.length === 1));
+  assert.deepEqual(products[0].lots, [
+    { code: "L1", expiry: "2020-01-01", qty: 3, cost: 0 },
+  ]); // o vencido continua aparecendo
+});
+
+test("lote sem validade não quebra a lista, não vence e sai por último", () => {
+  const lots = [
+    { numeroLote: "SEM", dataValidade: null, quantidade: 1 },
+    { numeroLote: "COM", dataValidade: "2030-01-01", quantidade: 1 },
+  ];
+  const p = S.mapProduct(sp("A", 1), lots);
+  assert.deepEqual(
+    I.active(p).map((l) => l.code),
+    ["COM", "SEM"],
+  );
+  assert.equal(I.date(I.active(p)[1].expiry), "data não informada");
+});
+
+test("o motivo escolhido no app é o mesmo antes e depois de sincronizar", async () => {
+  const { api, calls } = client(({ body }) =>
+    res(200, {
+      resultados: body.mutacoes.map((m) => ({ id: m.id, estado: "APLICADA" })),
+    }),
+  );
+  const q = I.reasons.map((reason, i) =>
+    ev({ type: "retirar", qty: 1, reason }, "A", i + 1),
+  );
+  await S.push(api, store(q));
+  const sent = calls[0].body.mutacoes.map((m) => m.payload);
+  assert.deepEqual(
+    sent.filter((p) => p.motivo === "OUTRO").map((p) => p.detalhe),
+    ["Uso interno", "Brinde"],
+  );
+  assert.ok(sent.every((p) => p.motivo === "OUTRO" || !("detalhe" in p)));
+  const back = (p) =>
+    S.mapMovement({
+      id: 1,
+      tipo: "SAIDA",
+      quantidade: 1,
+      produto: { sku: "A" },
+      dataMovimentacao: "2026-12-17T10:00:00.000Z",
+      detalhe: null,
+      ...p,
+    }).reason;
+  assert.deepEqual(sent.map(back), I.reasons);
+  assert.equal(
+    back({ motivo: "VENDA", detalhe: "Pedido confirmado" }),
+    "Pedido confirmado",
+  );
+  assert.equal(back({ motivo: "OUTRO", detalhe: undefined }), "Outro"); // registro antigo
+});
+
+test("retirada que a 2.1.0 já tinha enviado sem detalhe não vira recusa nem duplica", async () => {
+  const sent = [];
+  const { api } = client(({ body }) => {
+    sent.push(body.mutacoes);
+    return res(200, {
+      resultados: body.mutacoes.map((m) =>
+        m.payload.detalhe
+          ? {
+              id: m.id,
+              estado: "CONFLITO",
+              http: 422,
+              codigo: "IDEMPOTENCY_KEY_REUTILIZADA",
+            }
+          : { id: m.id, estado: "DUPLICADA", http: 200 },
+      ),
+    });
+  });
+  const q = [ev({ type: "retirar", qty: 1, reason: "Brinde" }, "A", 1)];
+  const out = await S.push(api, store(q));
+  assert.deepEqual(out.done, [S.eventKey(q[0])]);
+  assert.deepEqual(out.attention, {});
+  assert.equal(sent[1][0].id, sent[0][0].id);
 });
