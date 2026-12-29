@@ -13,6 +13,7 @@ import { PlusJakartaSans_700Bold } from "@expo-google-fonts/plus-jakarta-sans/70
 import { PlusJakartaSans_800ExtraBold } from "@expo-google-fonts/plus-jakarta-sans/800ExtraBold";
 import { useReducedMotion } from "react-native-reanimated";
 import { Provider } from "@/data/context";
+import { UpdateNotice } from "@/theme/UpdateNotice";
 import { Palette, useResolvedColors, useColors, dark, ui } from "@/theme/ui";
 void SplashScreen.preventAutoHideAsync();
 function Theme({ children }: { children: ReactNode }) {
@@ -50,6 +51,7 @@ function Shell() {
       <StatusBar style={c === dark ? "light" : "dark"} />
       <Provider fontsReady={ok || !!error}>
         <TutorialGate />
+        <UpdateNotice />
         <Stack
           screenOptions={{
             headerShown: false,
