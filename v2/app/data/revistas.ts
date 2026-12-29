@@ -14,6 +14,11 @@ export type Revista = Resumo & {
   salvas: number[];
 };
 export type Cadastro = Pick<Resumo, "titulo" | "marcaId" | "totalPaginas">;
+/** Como o leitor de tela apresenta uma página (0 = capa). */
+export const descricao = (
+  r: Pick<Resumo, "titulo" | "totalPaginas">,
+  n: number,
+) => r.titulo + ", " + (n ? `página ${n} de ${r.totalPaginas}` : "capa");
 export const imagem = (id: number, n = 0) =>
   "/revistas/" + id + (n ? "/paginas/" + n : "/capa");
 

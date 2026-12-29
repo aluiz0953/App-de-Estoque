@@ -157,7 +157,7 @@ export default function Home() {
           ) : (
             <State
               title="Nenhuma movimentação"
-              body="As entradas e retiradas vão aparecer aqui."
+              body="As entradas e saídas vão aparecer aqui."
             />
           )}
         </View>

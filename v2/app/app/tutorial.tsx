@@ -49,7 +49,7 @@ const mini: Record<
     icon: House,
     tone: "warning",
     lines: [
-      ["Vencem em 30 dias", "ver lista"],
+      ["Vencem em até 30 dias", "ver lista"],
       ["Estoque baixo", "ver lista"],
     ],
   },
@@ -73,7 +73,7 @@ const mini: Record<
     icon: ShoppingBag,
     tone: "neutral",
     lines: [
-      ["Pedido", "Rascunho"],
+      ["Pedido", "Pendente"],
       ["Estoque", "baixa ao confirmar"],
     ],
   },
@@ -82,7 +82,7 @@ const mini: Record<
     tone: "success",
     lines: [
       ["Revista do ciclo", "no app"],
-      ["Sem internet", "sincroniza depois"],
+      ["Sem conexão", "envia depois"],
     ],
   },
 };

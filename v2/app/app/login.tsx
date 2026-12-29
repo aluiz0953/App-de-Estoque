@@ -14,6 +14,7 @@ import {
   Input,
   Button,
   Tap,
+  Note,
   Presence,
   Sheet,
   s,
@@ -58,7 +59,7 @@ export default function Login() {
       return;
     }
     if (!DEMO && offline) {
-      setError("Sem internet. Conecte-se para entrar.");
+      setError("Sem conexão. Conecte-se à internet para entrar.");
       return;
     }
     setError("");
@@ -133,7 +134,7 @@ export default function Login() {
               }
             />
             <Tap
-              selected={remember}
+              checked={remember}
               style={ui.row}
               onPress={() => save(!remember)}
             >
@@ -155,16 +156,8 @@ export default function Login() {
               <T v="meta">Manter conectado</T>
             </Tap>
           </View>
-          {!!error && (
-            <T v="meta" color={c.danger[1]}>
-              {error}
-            </T>
-          )}
-          {busy && !DEMO && (
-            <T v="meta" color={c.secondary}>
-              Entrando…
-            </T>
-          )}
+          <Note error>{error}</Note>
+          <Note live>{busy && !DEMO && "Entrando…"}</Note>
           <Reveal busy={busy}>
             {busy ? (
               <ButtonGhost />

@@ -20,12 +20,14 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useCatalogs, useNetwork } from "@/data/context";
+import { DEMO } from "@/data/config";
 import { disponivel, processamento, type Revista } from "@/data/revistas";
 import { Paper, pageRatio } from "@/theme/catalog";
 import { Load } from "@/theme/controls";
 import {
   Button,
   Input,
+  Note,
   Sheet,
   State,
   T,
@@ -154,7 +156,7 @@ export default function Reader() {
     { offline } = useNetwork(),
     c = useColors();
   const item =
-      estado === "processando"
+      DEMO && estado === "processando"
         ? processamento
         : catalogs.find((r) => r.id === Number(id)),
     total = item?.totalPaginas ?? 1;
@@ -334,11 +336,11 @@ export default function Reader() {
                             .join(", ") || "nenhuma"}
                         </T>
                       )}
-                      {!!value && (+value < 1 || +value > total) && (
-                        <T color={c.danger[1]}>
-                          Informe um número entre 1 e {total}.
-                        </T>
-                      )}
+                      <Note error>
+                        {!!value &&
+                          (+value < 1 || +value > total) &&
+                          `Informe um número entre 1 e ${total}.`}
+                      </Note>
                       <Button
                         title="Ir para página"
                         disabled={+value < 1 || +value > total}

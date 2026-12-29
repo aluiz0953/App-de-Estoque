@@ -2,7 +2,8 @@ import { memo, useMemo } from "react";
 import { feed, Cell } from "@/theme/list";
 import { useProducts } from "@/data/context";
 import { examples, type Product } from "@/data/fixtures";
-import { Link } from "expo-router";
+import { DEMO } from "@/data/config";
+import { Link, Redirect } from "expo-router";
 import { View, Pressable, StyleSheet } from "react-native";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import { Page, T, ui, s, useColors } from "@/theme/ui";
@@ -209,7 +210,11 @@ const EntryRow = memo(function EntryRow({ item }: { item: Entry }) {
   );
 });
 const render = ({ item }: { item: Entry }) => <EntryRow item={item} />;
-export default function Screens() {
+// Galeria para revisão: só na demonstração.
+export default function Gallery() {
+  return DEMO ? <Screens /> : <Redirect href="/" />;
+}
+function Screens() {
   const products = useProducts(),
     entries = useMemo(() => buildEntries(products), [products]);
   const c = useColors();

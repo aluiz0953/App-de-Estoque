@@ -20,7 +20,7 @@ export const available = (p: Product) =>
 export const filters = [
   "Todos",
   "Vencidos",
-  "Vencem em 30 dias",
+  "Vencem em até 30 dias",
   "Estoque baixo",
   "Sem estoque",
   "Disponíveis",
