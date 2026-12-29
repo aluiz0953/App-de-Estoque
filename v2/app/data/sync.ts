@@ -442,7 +442,6 @@ export function correction(e: Event) {
     case "entrada":
       return { pathname: "/entrada", params: { corrigir } } as const;
     case "novo":
-    case "pedido":
       return { pathname: "/novo-pedido", params: { corrigir } } as const;
   }
 }

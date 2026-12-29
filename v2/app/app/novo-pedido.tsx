@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { useProducts } from "@/data/context";
+import { DEMO } from "@/data/config";
 import { type Line, examples } from "@/data/fixtures";
 import { money } from "@/data/inventory";
 import {
@@ -12,21 +13,34 @@ import {
   Lines,
   Quantity,
   useSave,
+  useCorrection,
 } from "@/theme/flows";
 import { Button, T, Row, Input } from "@/theme/ui";
 export default function Create() {
   const store = { products: useProducts() },
-    { sku, exemplo } = useLocalSearchParams(),
+    { sku, exemplo: example } = useLocalSearchParams(),
+    exemplo = DEMO && example,
     { busy, error, fail, save } = useSave();
   const { exampleOrders } = useMemo(
     () => examples(store.products),
     [store.products],
   );
-  const [customer, name] = useState(exemplo ? exampleOrders[0].customer : ""),
-    [items, set] = useState<Line[]>(exemplo ? exampleOrders[0].items : []),
+  const action = useCorrection()?.action,
+    refused = action?.type === "novo" ? action : undefined;
+  const [customer, name] = useState(
+      exemplo ? exampleOrders[0].customer : (refused?.customer ?? ""),
+    ),
+    [items, set] = useState<Line[]>(() =>
+      exemplo
+        ? exampleOrders[0].items
+        : (refused?.items ?? []).map((i) => ({
+            ...i,
+            price: store.products.find((p) => p.sku === i.sku)?.price ?? 0,
+          })),
+    ),
     [code, pick] = useState(sku),
     [qty, count] = useState("1"),
-    [adding, show] = useState(!exemplo);
+    [adding, show] = useState(!items.length);
   const p = store.products.find((p) => p.sku === code && !p.archived),
     n = /^\d+$/.test(qty) ? Number(qty) : 0;
   function add() {
