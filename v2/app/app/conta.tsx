@@ -23,9 +23,10 @@ export default function Account() {
   const [me, load] = useState<Person>(),
     [failed, fail] = useState(false);
   useEffect(() => {
-    if (DEMO || offline) return;
-    let on = true;
+    load(undefined); // outra conta neste aparelho não pode ver os dados da anterior
     fail(false);
+    if (DEMO || offline || !account) return;
+    let on = true;
     profile(api).then(
       (p) => on && load(p),
       () => on && fail(true),
@@ -33,7 +34,7 @@ export default function Account() {
     return () => {
       on = false;
     };
-  }, [offline]);
+  }, [offline, account]);
   return (
     <Screen title="Minha conta" empty="Nenhuma conta aberta">
       <Panel>

@@ -9,7 +9,6 @@ import {
   roleNames,
   setActive,
   setRole,
-  standing,
   team,
   PASSWORD_MIN,
   type Person,
@@ -34,7 +33,9 @@ export default function Team() {
     }
   }, []);
   useEffect(() => {
-    if (allowed && !offline) void load();
+    if (offline)
+      pick(undefined); // ao reconectar, a lista vem nova; o painel antigo não volta sozinho
+    else if (allowed) void load();
   }, [allowed, offline, load]);
   return (
     <Screen title="Equipe" empty="Ninguém na equipe">
@@ -76,11 +77,7 @@ export default function Team() {
                     {own ? " · Você" : ""}
                   </Note>
                 </View>
-                {standing(p) !== "active" && (
-                  <Pill tone={standing(p) === "waiting" ? "warning" : "danger"}>
-                    {standing(p) === "waiting" ? "Aguardando" : "Sem acesso"}
-                  </Pill>
-                )}
+                {!p.active && <Pill tone="warning">Sem acesso</Pill>}
               </Row>
             );
           })}
@@ -102,6 +99,7 @@ export default function Team() {
     </Screen>
   );
 }
+type Part = "access" | "role" | "password";
 function Manage({
   person: p,
   close,
@@ -114,20 +112,25 @@ function Manage({
   const [role, choose] = useState(p.role),
     [password, type] = useState(""),
     [asking, ask] = useState(false),
-    [error, fail] = useState(""),
-    [done, finish] = useState(""),
+    [result, tell] = useState<{ at: Part; text: string; error?: boolean }>(),
     [busy, set] = useState(false);
-  async function run(action: () => Promise<Person | void>, message: string) {
+  // A resposta aparece junto do botão usado: o painel rola em telas pequenas.
+  const answer = (at: Part) =>
+    result?.at === at && <Note error={result.error}>{result.text}</Note>;
+  async function run(
+    at: Part,
+    action: () => Promise<Person | void>,
+    text: string,
+  ) {
     if (busy) return;
     set(true);
-    fail("");
-    finish("");
+    tell(undefined);
     try {
       const next = await action();
       if (next) changed(next);
-      finish(message);
+      tell({ at, text });
     } catch (e) {
-      fail((e as Error).message);
+      tell({ at, text: (e as Error).message, error: true });
     } finally {
       set(false);
       ask(false);
@@ -135,13 +138,15 @@ function Manage({
   }
   async function reset() {
     const problem = passwordProblem(password);
-    finish("");
-    fail(problem);
-    if (problem) return;
-    await run(async () => {
-      await resetPassword(api, p.id, password);
-      type("");
-    }, "Senha redefinida. Avise a pessoa: ela precisa entrar de novo.");
+    if (problem) return tell({ at: "password", text: problem, error: true });
+    await run(
+      "password",
+      async () => {
+        await resetPassword(api, p.id, password);
+        type("");
+      },
+      "Senha redefinida. Avise a pessoa: ela precisa entrar de novo.",
+    );
   }
   if (asking)
     return (
@@ -161,7 +166,11 @@ function Manage({
           title="Desativar acesso"
           disabled={busy}
           onPress={() =>
-            run(() => setActive(api, p.id, false), "Acesso desativado.")
+            run(
+              "access",
+              () => setActive(api, p.id, false),
+              "Acesso desativado.",
+            )
           }
         />
       </Sheet>
@@ -171,8 +180,6 @@ function Manage({
       <Note>
         {p.username} · {p.email}
       </Note>
-      <Note error>{error}</Note>
-      <Note>{done}</Note>
       {p.active ? (
         <Button
           secondary
@@ -185,10 +192,11 @@ function Manage({
           title="Liberar acesso"
           disabled={busy}
           onPress={() =>
-            run(() => setActive(api, p.id, true), "Acesso liberado.")
+            run("access", () => setActive(api, p.id, true), "Acesso liberado.")
           }
         />
       )}
+      {answer("access")}
       <T v="label">Papel</T>
       <Choice
         options={roles.map((r) => roleNames[r])}
@@ -201,11 +209,13 @@ function Manage({
         disabled={busy || role === p.role}
         onPress={() =>
           run(
+            "role",
             () => setRole(api, p.id, role),
             "Papel salvo. As telas da pessoa mudam quando ela entrar de novo.",
           )
         }
       />
+      {answer("role")}
       <Password
         label="Senha nova"
         value={password}
@@ -222,6 +232,7 @@ function Manage({
         disabled={busy || !password}
         onPress={reset}
       />
+      {answer("password")}
     </Sheet>
   );
 }
