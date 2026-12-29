@@ -194,14 +194,15 @@ export const apiService = {
   },
 
   // Inventory
-  createStockEntry: (stockData) => {
+  // idempotencyKey (offline queue only): the backend applies each key once, so resending is safe.
+  createStockEntry: (stockData, idempotencyKey) => {
     const query = new URLSearchParams(stockData).toString();
-    return apiFetch(`/estoque/entrada?${query}`, { method: 'POST' });
+    return apiFetch(`/estoque/entrada?${query}`, { method: 'POST', headers: idempotencyKey && { 'Idempotency-Key': idempotencyKey } });
   },
 
-  withdrawStockFIFO: (params) => {
+  withdrawStockFIFO: (params, idempotencyKey) => {
     const query = new URLSearchParams(params).toString();
-    return apiFetch(`/estoque/saida/fifo?${query}`, { method: 'POST' });
+    return apiFetch(`/estoque/saida/fifo?${query}`, { method: 'POST', headers: idempotencyKey && { 'Idempotency-Key': idempotencyKey } });
   },
 
   withdrawStockFEFO: (params) => {

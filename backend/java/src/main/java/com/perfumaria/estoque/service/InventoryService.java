@@ -58,6 +58,23 @@ public class InventoryService {
                                 Long fornecedorId, String localizacaoArquivo,
                                 MotivoMovimentacao motivo,
                                 com.perfumaria.estoque.model.Usuario usuario) {
+        return adicionarEstoque(produtoId, numeroLote, quantidade, dataValidade, precoCusto,
+                fornecedorId, localizacaoArquivo, motivo, usuario, null);
+    }
+
+    /**
+     * @param chave Idempotency key (optional): a second call with the same key changes nothing
+     * @return The created lot, or null when this key was already applied
+     */
+    @Transactional
+    public Lote adicionarEstoque(Long produtoId, String numeroLote, int quantidade,
+                                LocalDate dataValidade, double precoCusto,
+                                Long fornecedorId, String localizacaoArquivo,
+                                MotivoMovimentacao motivo,
+                                com.perfumaria.estoque.model.Usuario usuario, String chave) {
+        if (jaRegistrada(produtoId, chave)) {
+            return null;
+        }
         Produto produto = produtoRepository.findById(produtoId)
                 .orElseThrow(() -> new IllegalArgumentException("Produto não encontrado: " + produtoId));
 
@@ -78,9 +95,20 @@ public class InventoryService {
         novoLote.setCriadoPor(usuario);
 
         Lote salvo = loteRepository.save(novoLote);
-        movimentacaoEstoqueRepository.save(
-                new MovimentacaoEstoque(produto, TipoMovimentacao.ENTRADA, quantidade, null, motivo, usuario));
+        MovimentacaoEstoque entrada =
+                new MovimentacaoEstoque(produto, TipoMovimentacao.ENTRADA, quantidade, null, motivo, usuario);
+        entrada.setChaveIdempotencia(chave);
+        movimentacaoEstoqueRepository.save(entrada);
         return salvo;
+    }
+
+    /**
+     * Locks the product, then checks the key: in this order, a resend that arrives while the first
+     * request is still running waits for it and sees its movement.
+     */
+    private boolean jaRegistrada(Long produtoId, String chave) {
+        produtoRepository.findByIdForUpdate(produtoId);
+        return chave != null && movimentacaoEstoqueRepository.existsByChaveIdempotencia(chave);
     }
 
     /**
@@ -95,9 +123,22 @@ public class InventoryService {
     @Transactional
     public boolean retirarEstoqueFIFO(Long produtoId, int quantidade, MotivoMovimentacao motivo,
                                      com.perfumaria.estoque.model.Usuario usuario) {
+        return retirarEstoqueFIFO(produtoId, quantidade, motivo, usuario, null);
+    }
+
+    /**
+     * @param chave Idempotency key (optional): a second call with the same key changes nothing
+     *              and reports success, as the first one did
+     */
+    @Transactional
+    public boolean retirarEstoqueFIFO(Long produtoId, int quantidade, MotivoMovimentacao motivo,
+                                     com.perfumaria.estoque.model.Usuario usuario, String chave) {
+        if (jaRegistrada(produtoId, chave)) {
+            return true;
+        }
         // True FIFO: oldest receipt date (criadoEm) first
         List<Lote> lotesAtivos = loteRepository.findActiveLotesByProdutoOrderByReceiptAsc(produtoId);
-        return registrarSaida(produtoId, quantidade, "FIFO", motivo, usuario, consumirLotes(lotesAtivos, quantidade));
+        return registrarSaida(produtoId, quantidade, "FIFO", motivo, usuario, chave, consumirLotes(lotesAtivos, quantidade));
     }
 
     /**
@@ -112,8 +153,9 @@ public class InventoryService {
     @Transactional
     public boolean retirarEstoqueLIFO(Long produtoId, int quantidade, MotivoMovimentacao motivo,
                                      com.perfumaria.estoque.model.Usuario usuario) {
+        produtoRepository.findByIdForUpdate(produtoId);
         List<Lote> lotesAtivos = loteRepository.findActiveLotesByProdutoOrderByReceiptDesc(produtoId);
-        return registrarSaida(produtoId, quantidade, "LIFO", motivo, usuario, consumirLotes(lotesAtivos, quantidade));
+        return registrarSaida(produtoId, quantidade, "LIFO", motivo, usuario, null, consumirLotes(lotesAtivos, quantidade));
     }
 
     /**
@@ -128,8 +170,9 @@ public class InventoryService {
     @Transactional
     public boolean retirarEstoqueFEFO(Long produtoId, int quantidade, MotivoMovimentacao motivo,
                                      com.perfumaria.estoque.model.Usuario usuario) {
+        produtoRepository.findByIdForUpdate(produtoId);
         List<Lote> lotesAtivos = loteRepository.findActiveLotesByProdutoOrderByExpiration(produtoId);
-        return registrarSaida(produtoId, quantidade, "FEFO", motivo, usuario, consumirLotes(lotesAtivos, quantidade));
+        return registrarSaida(produtoId, quantidade, "FEFO", motivo, usuario, null, consumirLotes(lotesAtivos, quantidade));
     }
 
     /**
@@ -137,12 +180,14 @@ public class InventoryService {
      * withdrawal (insufficient stock) must not appear in the movement history/chart.
      */
     private boolean registrarSaida(Long produtoId, int quantidade, String estrategia, MotivoMovimentacao motivo,
-                                    com.perfumaria.estoque.model.Usuario usuario, boolean sucesso) {
+                                    com.perfumaria.estoque.model.Usuario usuario, String chave, boolean sucesso) {
         if (sucesso) {
             Produto produto = produtoRepository.findById(produtoId)
                     .orElseThrow(() -> new IllegalArgumentException("Produto não encontrado: " + produtoId));
-            movimentacaoEstoqueRepository.save(
-                    new MovimentacaoEstoque(produto, TipoMovimentacao.SAIDA, quantidade, estrategia, motivo, usuario));
+            MovimentacaoEstoque saida =
+                    new MovimentacaoEstoque(produto, TipoMovimentacao.SAIDA, quantidade, estrategia, motivo, usuario);
+            saida.setChaveIdempotencia(chave);
+            movimentacaoEstoqueRepository.save(saida);
         }
         return sucesso;
     }

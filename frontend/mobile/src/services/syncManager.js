@@ -46,10 +46,10 @@ export async function flushQueue() {
       if (action.status === 'conflict') continue;
       try {
         if (action.type === 'ENTRADA') {
-          await apiService.createStockEntry(action.payload);
+          await apiService.createStockEntry(action.payload, action.id);
           await removeFromQueue(action.id);
         } else if (action.type === 'SAIDA') {
-          const result = await apiService.withdrawStockFIFO(action.payload);
+          const result = await apiService.withdrawStockFIFO(action.payload, action.id);
           if (result.sucesso) {
             await removeFromQueue(action.id);
           } else {

@@ -8,10 +8,12 @@ import com.perfumaria.estoque.repository.PedidoRepository;
 import com.perfumaria.estoque.repository.ProdutoRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -72,15 +74,21 @@ public class PedidoService {
      * line has insufficient stock, throws and the @Transactional rolls back
      * every withdrawal already made for this order - a confirmação never
      * partially applies.
+     *
+     * READ_COMMITTED (PostgreSQL's default, not MySQL's): after waiting for a product's lock, the
+     * lots must be read as they are now, not as they were when this transaction started.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Pedido confirmarPedido(Long id, Usuario usuario) {
         Pedido pedido = pedidoRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Pedido não encontrado: " + id));
         if (pedido.getStatus() != StatusPedido.PENDENTE) {
             throw new IllegalStateException("Apenas pedidos pendentes podem ser confirmados.");
         }
-        for (PedidoItem item : pedido.getItens()) {
+        // Always lock products in the same order, or two orders could wait for each other forever.
+        List<PedidoItem> itens = pedido.getItens().stream()
+                .sorted(Comparator.comparing((PedidoItem item) -> item.getProduto().getId())).toList();
+        for (PedidoItem item : itens) {
             boolean sucesso = inventoryService.retirarEstoqueFIFO(
                     item.getProduto().getId(), item.getQuantidade(), MotivoMovimentacao.VENDA, usuario);
             if (!sucesso) {

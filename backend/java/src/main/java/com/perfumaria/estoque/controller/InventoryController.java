@@ -17,6 +17,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -73,7 +74,8 @@ public class InventoryController {
      * @param precoCusto Unit cost
      * @param fornecedorId Supplier ID (optional)
      * @param localizacaoArquivo Physical location (optional)
-     * @return Created lot
+     * @param chave Idempotency key (optional): resending the same one changes nothing
+     * @return Created lot, or 204 when the key was already applied
      */
     @PostMapping("/entrada")
     public ResponseEntity<Lote> adicionarEstoque(
@@ -84,13 +86,15 @@ public class InventoryController {
             @RequestParam double precoCusto,
             @RequestParam(required = false) Long fornecedorId,
             @RequestParam(required = false) String localizacaoArquivo,
-            @RequestParam MotivoMovimentacao motivo) {
+            @RequestParam MotivoMovimentacao motivo,
+            @RequestHeader(value = "Idempotency-Key", required = false) String chave) {
 
         Lote novoLote = inventoryService.adicionarEstoque(
                 produtoId, numeroLote, quantidade, dataValidade, precoCusto,
-                fornecedorId, localizacaoArquivo, motivo, getUsuarioAutenticado());
+                fornecedorId, localizacaoArquivo, motivo, getUsuarioAutenticado(),
+                StringUtils.hasText(chave) ? chave : null);
 
-        return ResponseEntity.ok(novoLote);
+        return novoLote == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(novoLote);
     }
 
     /**
@@ -105,9 +109,11 @@ public class InventoryController {
     public ResponseEntity<Map<String, Object>> retirarEstoqueFIFO(
             @RequestParam Long produtoId,
             @RequestParam int quantidade,
-            @RequestParam MotivoMovimentacao motivo) {
+            @RequestParam MotivoMovimentacao motivo,
+            @RequestHeader(value = "Idempotency-Key", required = false) String chave) {
 
-        boolean sucesso = inventoryService.retirarEstoqueFIFO(produtoId, quantidade, motivo, getUsuarioAutenticado());
+        boolean sucesso = inventoryService.retirarEstoqueFIFO(produtoId, quantidade, motivo, getUsuarioAutenticado(),
+                StringUtils.hasText(chave) ? chave : null);
 
         Map<String, Object> response = new HashMap<>();
         response.put("sucesso", sucesso);

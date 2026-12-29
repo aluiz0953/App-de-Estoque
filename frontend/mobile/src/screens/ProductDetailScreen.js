@@ -6,6 +6,7 @@ import useFetchProductById from '../hooks/useFetchProductById';
 import useFetchProductLotes from '../hooks/useFetchProductLotes';
 import { useNavigate } from '../hooks/useNavigate';
 import { useRoute } from '@react-navigation/native';
+import { useSelector } from 'react-redux';
 import { fonts, tabularNums } from '../theme/colors';
 import { useThemedStyles } from '../theme/ThemeContext';
 import { decorative } from '../utils/a11y';
@@ -22,6 +23,8 @@ const ProductDetailScreen = () => {
   const navigate = useNavigate();
   const showToast = useToast();
   const { productId } = route.params;
+  const role = useSelector((state) => state.auth.user?.role);
+  const canEdit = role === 'ADMIN' || role === 'MANAGER';
   const [removing, setRemoving] = useState(false);
   const [showRemoveModal, setShowRemoveModal] = useState(false);
 
@@ -245,26 +248,30 @@ const ProductDetailScreen = () => {
             <Text style={styles.actionBtnText}>Remover</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={() => navigate('AddEditProduct', { produtoId: produto.id })}
-            style={styles.actionBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Editar produto"
-          >
-            <MaterialCommunityIcons name="pencil-outline" size={16} color={colors.text} {...decorative} />
-            <Text style={styles.actionBtnText}>Editar</Text>
-          </TouchableOpacity>
+          {canEdit && (
+            <TouchableOpacity
+              onPress={() => navigate('AddEditProduct', { produtoId: produto.id })}
+              style={styles.actionBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Editar produto"
+            >
+              <MaterialCommunityIcons name="pencil-outline" size={16} color={colors.text} {...decorative} />
+              <Text style={styles.actionBtnText}>Editar</Text>
+            </TouchableOpacity>
+          )}
 
-          <TouchableOpacity
-            onPress={handleArchive}
-            style={styles.actionBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Arquivar produto"
-            accessibilityHint="Tira o produto das listas; pede confirmação"
-          >
-            <MaterialCommunityIcons name="archive-outline" size={16} color={colors.error} {...decorative} />
-            <Text style={[styles.actionBtnText, { color: colors.error }]}>Arquivar</Text>
-          </TouchableOpacity>
+          {canEdit && (
+            <TouchableOpacity
+              onPress={handleArchive}
+              style={styles.actionBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Arquivar produto"
+              accessibilityHint="Tira o produto das listas; pede confirmação"
+            >
+              <MaterialCommunityIcons name="archive-outline" size={16} color={colors.error} {...decorative} />
+              <Text style={[styles.actionBtnText, { color: colors.error }]}>Arquivar</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         <View style={{ flexDirection: 'row', marginTop: 10 }}>
