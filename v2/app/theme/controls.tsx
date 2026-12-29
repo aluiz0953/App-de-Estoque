@@ -10,7 +10,13 @@ import ArrowDownLeft from "lucide-react-native/icons/arrow-down-left";
 import ArrowUpRight from "lucide-react-native/icons/arrow-up-right";
 import ShoppingBag from "lucide-react-native/icons/shopping-bag";
 import ChevronLeft from "lucide-react-native/icons/chevron-left";
-import { useQueue, useNetwork, useSession, useCommit } from "@/data/context";
+import {
+  toLogin,
+  useQueue,
+  useNetwork,
+  useSession,
+  useCommit,
+} from "@/data/context";
 import { DEMO } from "@/data/config";
 
 import { type Product } from "@/data/fixtures";
@@ -31,9 +37,10 @@ export function Sync() {
   const { sync } = useLocalSearchParams();
   const c = useColors(),
     [open, set] = useState(sync === "detalhes"),
+    [leaving, ask] = useState(false),
     store = { queue: useQueue() },
     { offline, syncState, discard, retry } = useNetwork(),
-    { account, logout, role } = useSession();
+    { account, role } = useSession();
   // fila: pendentes (ainda vão subir) + "atenção" (o servidor recusou; ficam aqui até alguém descartar)
   const attention = store.queue.filter((e) => e.attention),
     q = store.queue.length - attention.length,
@@ -140,17 +147,43 @@ export function Sync() {
             <Button
               title="Sair da conta"
               secondary
-              onPress={async () => {
-                if (await logout()) {
-                  set(false);
-                  router.replace("/login");
-                }
+              onPress={() => {
+                set(false);
+                ask(true);
               }}
             />
           </Sheet>
         )}
       </Presence>
+      <Presence>
+        {leaving && <ConfirmLogout close={() => ask(false)} />}
+      </Presence>
     </>
+  );
+}
+// Único caminho para sair da conta. Fecha também quando o logout é recusado, para o aviso aparecer.
+export function ConfirmLogout({ close }: { close: () => void }) {
+  const { logout } = useSession(),
+    [busy, set] = useState(false);
+  async function leave() {
+    set(true);
+    try {
+      if (await logout()) toLogin();
+    } finally {
+      close();
+    }
+  }
+  return (
+    <Sheet title="Sair da conta?" close={() => !busy && close()}>
+      <T>Para entrar de novo, você vai precisar do seu usuário e senha.</T>
+      <Button title="Continuar conectado" disabled={busy} onPress={close} />
+      <Button
+        secondary
+        title={busy ? "Saindo…" : "Sair da conta"}
+        disabled={busy}
+        onPress={leave}
+      />
+    </Sheet>
   );
 }
 export function Back() {

@@ -1,11 +1,13 @@
+import { useState } from "react";
 import { router } from "expo-router";
 import History from "lucide-react-native/icons/history";
 import CircleHelp from "lucide-react-native/icons/circle-help";
 import LogOut from "lucide-react-native/icons/log-out";
 import { useSession } from "@/data/context";
 import { Screen, Panel, Note, Choice } from "@/theme/flows";
-import { Actions } from "@/theme/controls";
+import { Actions, ConfirmLogout } from "@/theme/controls";
 import {
+  Presence,
   Row,
   T,
   ui,
@@ -19,7 +21,8 @@ import { View } from "react-native";
 export default function More() {
   const c = useColors();
   const theme = useThemeChoice();
-  const { account, logout } = useSession();
+  const { account } = useSession();
+  const [leaving, ask] = useState(false);
   return (
     <Screen tab title="Mais" empty="Nenhuma opção disponível">
       <Panel>
@@ -37,12 +40,7 @@ export default function More() {
             <Note>Rever o tutorial de primeiro acesso</Note>
           </View>
         </Row>
-        <Row
-          last
-          onPress={async () => {
-            if (await logout()) router.replace("/login");
-          }}
-        >
+        <Row last onPress={() => ask(true)}>
           <LogOut color={c.accent} />
           <View style={ui.grow}>
             <T v="strong">Sair da conta</T>
@@ -62,6 +60,9 @@ export default function More() {
         </View>
       </Panel>
       <Actions />
+      <Presence>
+        {leaving && <ConfirmLogout close={() => ask(false)} />}
+      </Presence>
     </Screen>
   );
 }
