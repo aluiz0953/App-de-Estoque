@@ -23,6 +23,7 @@ function buildEntries(products: Product[]) {
     "Resumo do pedido": "novo-pedido?exemplo=1",
     "Detalhe do pedido": "pedido?exemplo=1&id=" + exampleOrders[0].id,
     Histórico: "historico",
+    "Minha conta": "conta",
     "Detalhe da movimentação": "movimentacao?exemplo=1",
   };
   const sections: Record<string, Record<string, string>> = {

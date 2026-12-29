@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import History from "lucide-react-native/icons/history";
 import CircleHelp from "lucide-react-native/icons/circle-help";
 import LogOut from "lucide-react-native/icons/log-out";
+import UserRound from "lucide-react-native/icons/user-round";
 import { useSession } from "@/data/context";
 import { Screen, Panel, Note, Choice } from "@/theme/flows";
 import { Actions } from "@/theme/controls";
@@ -23,6 +24,13 @@ export default function More() {
   return (
     <Screen tab title="Mais" empty="Nenhuma opção disponível">
       <Panel>
+        <Row onPress={() => router.push("/conta")}>
+          <UserRound color={c.accent} />
+          <View style={ui.grow}>
+            <T v="strong">Minha conta</T>
+            <Note>Seus dados, senha e equipe</Note>
+          </View>
+        </Row>
         <Row onPress={() => router.push("/historico")}>
           <History color={c.accent} />
           <View style={ui.grow}>
