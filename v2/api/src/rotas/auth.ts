@@ -3,7 +3,7 @@ import { Erro, ehObjeto, invalido, texto } from "../lib/erros";
 import { criarHash, hashFicticio, precisaRehash, sha256Hex, tokenAleatorio, verificarHash } from "../lib/cripto";
 import { agoraIso } from "../lib/tempo";
 import { autenticar, lerCookie, nomeCookie } from "../middleware";
-import type { Ctx, Sessao } from "../tipos";
+import type { Ctx } from "../tipos";
 
 export const auth = new Hono<Ctx>();
 
@@ -40,16 +40,18 @@ auth.post("/login", async (c) => {
   const chave = `${username.toLowerCase()}|${ip}`;
   const agoraMs = Date.now();
 
+  const u = await db
+    .prepare("SELECT id, username, email, full_name, password_hash, role, is_active FROM usuarios WHERE username = ?")
+    .bind(username)
+    .first<Record<string, any>>();
+  c.set("auditoriaUsuario", u?.id); // também nas tentativas que falham
+
   const t = await db.prepare("SELECT falhas, ultima_falha_em FROM tentativas_login WHERE chave = ?").bind(chave).first<{ falhas: number; ultima_falha_em: number }>();
   if (t && t.falhas >= MAX_FALHAS && agoraMs - t.ultima_falha_em < BLOQUEIO_MS)
     throw new Erro(429, "LOGIN_BLOQUEADO", "Muitas tentativas. Tente novamente em alguns minutos.", undefined, {
       "Retry-After": String(Math.ceil((BLOQUEIO_MS - (agoraMs - t.ultima_falha_em)) / 1000)),
     });
 
-  const u = await db
-    .prepare("SELECT id, username, email, full_name, password_hash, role, is_active FROM usuarios WHERE username = ?")
-    .bind(username)
-    .first<Record<string, any>>();
   // sempre calcula um hash (fictício se o usuário não existe): tempo igual, sem vazar existência
   const confere = await verificarHash(senha, u?.password_hash ?? (await hashFicticio()));
   if (!u || !confere) {
@@ -82,7 +84,6 @@ auth.post("/login", async (c) => {
   if (precisaRehash(u.password_hash)) stmts.push(db.prepare("UPDATE usuarios SET password_hash = ? WHERE id = ?").bind(await criarHash(senha), u.id));
   await db.batch(stmts);
 
-  c.set("sessao", { usuarioId: u.id } as Sessao); // só para a auditoria
   if (!app) c.header("Set-Cookie", cookieSessao(c.env.AMBIENTE, token, lembrar));
   return c.json({
     authenticated: true,
@@ -108,20 +109,24 @@ auth.post("/register", async (c) => {
   if (await db.prepare("SELECT 1 FROM usuarios WHERE username = ?").bind(username).first()) throw invalido("Usuário já existe");
   if (await db.prepare("SELECT 1 FROM usuarios WHERE email = ?").bind(email).first()) throw invalido("E-mail já cadastrado");
   const agora = agoraIso();
-  await db
+  const r = await db
     .prepare(
       `INSERT INTO usuarios (username, email, full_name, password_hash, role, is_active, created_at, updated_at)
        VALUES (?, ?, ?, ?, 'OPERATOR', 0, ?, ?)`,
     )
     .bind(username, email, nome, await criarHash(senha), agora, agora)
     .run();
+  c.set("auditoriaUsuario", r.meta.last_row_id as number);
   return c.json({ message: "Conta criada. Aguarde um administrador liberar seu acesso." }, 201);
 });
 
 auth.post("/logout", async (c) => {
   const auth = c.req.header("Authorization");
   const token = auth ? auth.replace(/^Bearer /i, "").trim() : lerCookie(c.req.raw, nomeCookie(c.env.AMBIENTE));
-  if (token) await c.env.DB.prepare("DELETE FROM sessoes WHERE id = ?").bind(await sha256Hex(token)).run();
+  if (token) {
+    const s = await c.env.DB.prepare("DELETE FROM sessoes WHERE id = ? RETURNING usuario_id").bind(await sha256Hex(token)).first<{ usuario_id: number }>();
+    c.set("auditoriaUsuario", s?.usuario_id);
+  }
   c.header("Set-Cookie", cookieLimpo(c.env.AMBIENTE));
   return c.json({ message: "Logout realizado com sucesso" });
 });

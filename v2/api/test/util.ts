@@ -11,8 +11,8 @@ const TABELAS = [
   "marcas", "tentativas_login", "sessoes", "usuarios",
 ];
 export async function limparBanco() {
-  for (const t of TABELAS) await env.DB.prepare(`DELETE FROM ${t}`).run();
-  await env.DB.prepare("DELETE FROM sqlite_sequence").run();
+  // num batch só: a auditoria do teste anterior (waitUntil) não consegue gravar no meio da limpeza
+  await env.DB.batch([...TABELAS, "sqlite_sequence"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 }
 
 export async function criarUsuario(role: string, opcoes: { ativo?: boolean; username?: string } = {}) {

@@ -19,18 +19,25 @@ sync.post("/mutacoes", async (c) => {
   if (dados.mutacoes.length > MAX_MUTACOES) throw invalido(`Máximo de ${MAX_MUTACOES} mutações por chamada`);
   const uid = c.get("sessao").usuarioId;
   const resultados: unknown[] = [];
+  const operacoes: { endpoint: string; status: number }[] = [];
+  c.set("auditoriaOperacoes", operacoes);
 
   for (const m of dados.mutacoes) {
+    let caminho = "/api/sync/mutacoes"; // na auditoria, a mutação que nem chega a uma operação de estoque
+    const registrar = (r: { http: number; [k: string]: unknown }) => {
+      resultados.push(r);
+      operacoes.push({ endpoint: caminho, status: r.http });
+    };
     const mid = ehObjeto(m) && typeof m.id === "string" && m.id.length > 0 && m.id.length <= 100 ? m.id : null;
     if (!ehObjeto(m) || !mid) {
-      resultados.push({ id: ehObjeto(m) ? m.id ?? null : null, estado: "CONFLITO", http: 400, codigo: "VALIDACAO", mensagem: "Mutação sem id válido" });
+      registrar({ id: ehObjeto(m) ? m.id ?? null : null, estado: "CONFLITO", http: 400, codigo: "VALIDACAO", mensagem: "Mutação sem id válido" });
       continue;
     }
     try {
       const tipo = oneOf(m.tipo, ["ENTRADA", "SAIDA"] as const, "tipo");
       const payload: Record<string, unknown> = ehObjeto(m.payload) ? { ...m.payload, ocorridoEm: m.ocorridoEm ?? m.payload.ocorridoEm } : {};
       const estrategia = tipo === "SAIDA" ? estrategiaDe(payload.estrategia) : null;
-      const caminho = tipo === "ENTRADA" ? "/api/estoque/entrada" : `/api/estoque/saida/${estrategia === "FIFO" ? "fifo" : "fefo"}`;
+      caminho = tipo === "ENTRADA" ? "/api/estoque/entrada" : `/api/estoque/saida/${estrategia === "FIFO" ? "fifo" : "fefo"}`;
       // detalhe fica fora do hash: um evento que o app 2.1.0 já enviou sem ele pode ser reenviado depois da atualização
       const { detalhe: _, ...semDetalhe } = payload;
       const idem: Idem = {
@@ -45,7 +52,7 @@ sync.post("/mutacoes", async (c) => {
       );
       const corpo = r.body as Record<string, any>;
       const ok = r.status < 300;
-      resultados.push({
+      registrar({
         id: mid,
         estado: !ok ? "CONFLITO" : r.replayed ? "DUPLICADA" : "APLICADA",
         http: r.status,
@@ -54,8 +61,8 @@ sync.post("/mutacoes", async (c) => {
       });
     } catch (e) {
       if (e instanceof Erro && e.status < 500 && e.status !== 429)
-        resultados.push({ id: mid, estado: "CONFLITO", http: e.status, codigo: e.codigo, mensagem: e.message });
-      else resultados.push({ id: mid, estado: "ERRO_TRANSITORIO", http: 503, mensagem: "Erro temporário; reenvie." });
+        registrar({ id: mid, estado: "CONFLITO", http: e.status, codigo: e.codigo, mensagem: e.message });
+      else registrar({ id: mid, estado: "ERRO_TRANSITORIO", http: 503, mensagem: "Erro temporário; reenvie." });
     }
   }
   return c.json({ resultados });

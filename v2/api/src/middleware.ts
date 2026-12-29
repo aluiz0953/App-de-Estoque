@@ -124,29 +124,30 @@ export const cors: MiddlewareHandler<Ctx> = async (c, next) => {
   }
 };
 
-const AUDITADO = /^\/api\/(auth\/login|estoque|produtos|usuarios)/;
-
-/** Auditoria: só login e métodos que alteram. Gravada depois da resposta (waitUntil). */
+/** Auditoria: toda chamada que altera (GET/HEAD não). Gravada depois da resposta (waitUntil); no sync, uma linha por mutação. */
 export const auditoria: MiddlewareHandler<Ctx> = async (c, next) => {
   await next();
-  const caminho = new URL(c.req.url).pathname;
-  const alt = c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.method !== "OPTIONS";
-  if (!alt || !AUDITADO.test(caminho)) return;
+  if (["GET", "HEAD", "OPTIONS"].includes(c.req.method)) return;
+  const operacoes = c.get("auditoriaOperacoes");
+  const linhas = operacoes?.length ? operacoes : [{ endpoint: new URL(c.req.url).pathname, status: c.res.status }];
   const sessao = c.get("sessao") as { usuarioId: number } | undefined;
-  c.executionCtx.waitUntil(
-    c.env.DB.prepare(
-      `INSERT INTO audit_logs (access_time, endpoint, method, ip_address, user_agent, usuario_id, status_code) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        agoraIso(),
-        caminho.slice(0, 500),
-        c.req.method,
-        (c.get("ip") ?? ipDe(c.req.raw)).slice(0, 45),
-        (c.req.header("User-Agent") ?? "").slice(0, 500) || null,
-        sessao?.usuarioId ?? null,
-        c.res.status,
-      )
-      .run()
-      .catch(() => undefined),
-  );
+  const gravar = async () => {
+    const agora = agoraIso();
+    await c.env.DB.batch(
+      linhas.map((l) =>
+        c.env.DB.prepare(
+          `INSERT INTO audit_logs (access_time, endpoint, method, ip_address, user_agent, usuario_id, status_code) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(
+          agora,
+          l.endpoint.slice(0, 500),
+          c.req.method,
+          (c.get("ip") ?? ipDe(c.req.raw)).slice(0, 45),
+          (c.req.header("User-Agent") ?? "").slice(0, 500) || null,
+          sessao?.usuarioId ?? c.get("auditoriaUsuario") ?? null,
+          l.status,
+        ),
+      ),
+    );
+  };
+  c.executionCtx.waitUntil(gravar().catch((e) => console.error("falha ao gravar a auditoria", e)));
 };
