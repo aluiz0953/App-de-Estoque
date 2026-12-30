@@ -88,3 +88,41 @@ export const setRole = (api: Api, id: number, role: Role) =>
   api.put<Person>(`/api/usuarios/${id}/role`, { role });
 export const resetPassword = (api: Api, id: number, next: string) =>
   api.put(`/api/usuarios/${id}/senha`, { novaSenha: next });
+export type Signup = {
+  fullName: string;
+  username: string;
+  email: string;
+  password: string;
+  again: string;
+};
+/** "" quando dá para enviar; senão, o que dizer à pessoa. */
+export function signupProblem(d: Signup) {
+  if (!d.fullName.trim()) return "Informe seu nome.";
+  if (!d.username.trim()) return "Escolha um nome de usuário.";
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email.trim()))
+    return "Confira o e-mail.";
+  if (d.password.length < PASSWORD_MIN)
+    return `A senha precisa ter pelo menos ${PASSWORD_MIN} caracteres.`;
+  if (d.password !== d.again) return "As duas senhas não estão iguais.";
+  return "";
+}
+/** Conta nova entra sem acesso: alguém da administração precisa liberar. */
+export async function register(api: Api, d: Signup) {
+  try {
+    await api.request("POST", "/api/auth/register", {
+      anonymous: true,
+      body: {
+        fullName: d.fullName.trim(),
+        username: d.username.trim(),
+        email: d.email.trim(),
+        password: d.password,
+      },
+    });
+  } catch (e) {
+    if (e instanceof ApiError && e.transient && e.kind !== "ratelimit")
+      throw Error(
+        "O servidor não respondeu. A conta pode ter sido criada: se ao tentar de novo o usuário já existir, peça a liberação à administração.",
+      );
+    throw e;
+  }
+}

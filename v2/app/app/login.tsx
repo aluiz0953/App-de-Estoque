@@ -170,6 +170,16 @@ export default function Login() {
               />
             )}
           </Reveal>
+          {!DEMO && (
+            <Tap
+              style={[ui.center, { borderRadius: r.button }]}
+              onPress={() => router.push("/criar-conta")}
+            >
+              <T v="label" color={c.accent}>
+                Criar conta
+              </T>
+            </Tap>
+          )}
           {DEMO && (
             <Tap
               label="Preencher dados de demonstração"

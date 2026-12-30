@@ -159,3 +159,38 @@ test("equipe: quem espera liberação vem primeiro; ações usam as rotas do ser
     ["PUT", "/api/usuarios/3/senha", { novaSenha: "nova-senha-1" }],
   ]);
 });
+const novaConta = {
+  fullName: " Bia Souza ",
+  username: " bia ",
+  email: " bia@exemplo.test ",
+  password: "senha-de-teste",
+  again: "senha-de-teste",
+};
+test("criar conta: confere os campos antes de enviar", () => {
+  const p = (d) => A.signupProblem({ ...novaConta, ...d });
+  assert.equal(p({}), "");
+  assert.match(p({ fullName: " " }), /nome/);
+  assert.match(p({ username: "" }), /usuário/);
+  assert.match(p({ email: "bia@" }), /e-mail/);
+  assert.match(p({ password: "curta", again: "curta" }), /10 caracteres/);
+  assert.match(p({ again: "outra-senha-aqui" }), /não estão iguais/);
+});
+test("criar conta: envia sem token e avisa quando não dá para saber se gravou", async () => {
+  let sent;
+  const api = (status) =>
+    createClient({
+      baseUrl: "http://x",
+      getToken: () => "de-outra-pessoa",
+      fetch: async (url, init) => {
+        sent = [new URL(url).pathname, init.headers.Authorization, JSON.parse(init.body)];
+        return { status, headers: { get: () => null }, text: async () => "{}" };
+      },
+    });
+  await A.register(api(201), novaConta);
+  assert.deepEqual(sent, [
+    "/api/auth/register",
+    undefined,
+    { fullName: "Bia Souza", username: "bia", email: "bia@exemplo.test", password: "senha-de-teste" },
+  ]);
+  await assert.rejects(A.register(api(500), novaConta), /pode ter sido criada/);
+});
