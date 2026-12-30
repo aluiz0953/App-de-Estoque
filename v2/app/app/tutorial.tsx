@@ -109,7 +109,7 @@ function Dot({ active }: { active: boolean }) {
     );
   }, [active, reduced, p]);
   const style = useAnimatedStyle(() => ({
-    transform: [{ scaleX: 1 + (s.xl / s.sm - 1) * p.get() }],
+    width: s.sm + (s.xl - s.sm) * p.get(),
   }));
   return (
     <View style={{ width: s.xl, alignItems: "center" }}>
