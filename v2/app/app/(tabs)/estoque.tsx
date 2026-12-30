@@ -61,8 +61,10 @@ import X from "lucide-react-native/icons/x";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ArrowUpDown from "lucide-react-native/icons/arrow-up-down";
 import Check from "lucide-react-native/icons/check";
-import { brands } from "@/data/fixtures";
-import { useProducts } from "@/data/context";
+import { brandNames } from "@/data/products";
+import { useNetwork, useProducts, useSession } from "@/data/context";
+import { DEMO } from "@/data/config";
+import Plus from "lucide-react-native/icons/plus";
 import { filters } from "@/data/inventory";
 import {
   Page,
@@ -81,7 +83,7 @@ import {
 } from "@/theme/ui";
 import { Sync, Load } from "@/theme/controls";
 import { Bottle } from "@/theme/art";
-const options = [
+const options = (brands: string[]) => [
   ["Todas as marcas", ...brands],
   filters,
   [
@@ -111,7 +113,11 @@ export default function Inventory() {
   const [brand, filter, sort] = selection;
   const today = useToday(),
     qSlow = useDeferredValue(q),
-    products = store.products;
+    products = store.products,
+    brands = useMemo(() => brandNames(products), [products]),
+    lists = options(brands),
+    { canEdit } = useSession(),
+    { offline } = useNetwork();
   const items = useMemo(
     () =>
       estado === "vazio"
@@ -124,7 +130,7 @@ export default function Inventory() {
             sort,
             today,
           ),
-    [estado, products, qSlow, brand, filter, sort, today],
+    [estado, products, qSlow, brands, brand, filter, sort, today],
   );
   const render = useCallback(
     ({ item, index }: { item: Product; index: number }) => (
@@ -144,6 +150,16 @@ export default function Inventory() {
         <T v="title">Estoque</T>
         <Sync />
       </View>
+      {canEdit && !offline && !DEMO && (
+        <View style={{ marginBottom: s.sm }}>
+          <Button
+            secondary
+            icon={Plus}
+            title="Novo produto"
+            onPress={() => router.push("/novo-produto")}
+          />
+        </View>
+      )}
       <Input
         icon={Search}
         placeholder="Buscar por nome, linha ou SKU"
@@ -168,7 +184,7 @@ export default function Inventory() {
           return (
             <Tap
               key={title}
-              label={title + ", " + options[i][selection[i]]}
+              label={title + ", " + lists[i][selection[i]]}
               style={[
                 ui.row,
                 ui.center,
@@ -193,7 +209,7 @@ export default function Inventory() {
         <Tap style={ui.between} onPress={() => set([0, 0, 0])}>
           <T style={ui.grow} v="label" color={c.accent}>
             {selection
-              .map((v, i) => (v ? options[i][v] : null))
+              .map((v, i) => (v ? lists[i][v] : null))
               .filter(Boolean)
               .join(" · ")}
           </T>
@@ -230,13 +246,13 @@ export default function Inventory() {
         )}
       </Load>
       <Presence>
-        {options[sheet] && (
+        {lists[sheet] && (
           <Sheet
             title={["Marca", "Situação", "Ordenar por"][sheet]}
             close={() => show(-1)}
           >
             <View>
-              {options[sheet].map((name, i) => (
+              {lists[sheet].map((name, i) => (
                 <Row
                   key={name}
                   arrow={false}

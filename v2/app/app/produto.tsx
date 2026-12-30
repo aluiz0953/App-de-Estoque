@@ -14,6 +14,7 @@ import {
   money,
   date,
 } from "@/data/inventory";
+import { marginPct } from "@/data/products";
 import {
   T,
   Tap,
@@ -59,6 +60,7 @@ export default function Detail() {
     lots = ordered(p),
     first = active(p)[0],
     qty = available(p);
+  const margin = marginPct(p.cost, p.price, p.costUnknown);
   const pending = store.orders.filter(
     (x) => x.items.some((i) => i.sku === sku) && x.status === "Pendente",
   );
@@ -114,7 +116,7 @@ export default function Detail() {
               </T>
             </View>
           </Row>
-          <Row last>
+          <Row last={margin === null}>
             <Metric
               label="Custo"
               value={p.costUnknown ? "A informar" : money(p.cost)}
@@ -131,6 +133,14 @@ export default function Detail() {
               )}
             </View>
           </Row>
+          {margin !== null && (
+            <Row last>
+              <Metric
+                label="Margem sobre a venda"
+                value={margin.toLocaleString("pt-BR") + "%"}
+              />
+            </Row>
+          )}
         </View>
         <Actions sku={p.sku} disabled={!lots.length} />
         {pending.length > 0 && (

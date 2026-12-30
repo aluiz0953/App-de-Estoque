@@ -4,7 +4,7 @@ export type Lot = { code: string; expiry: string; qty: number; cost: number };
 export type Product = {
   sku: string;
   name: string;
-  brand: (typeof brands)[number];
+  brand: string;
   line: string;
   kind: string;
   cost: number;

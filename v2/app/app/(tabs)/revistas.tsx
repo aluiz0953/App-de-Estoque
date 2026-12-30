@@ -103,8 +103,13 @@ import { View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import Plus from "lucide-react-native/icons/plus";
 import Trash2 from "lucide-react-native/icons/trash-2";
-import { brands } from "@/data/fixtures";
-import { useCatalogs, useNetwork, useSession } from "@/data/context";
+import { brandNames } from "@/data/products";
+import {
+  useCatalogs,
+  useNetwork,
+  useProducts,
+  useSession,
+} from "@/data/context";
 import { DEMO } from "@/data/config";
 import { Screen, Choice, Panel, Note } from "@/theme/flows";
 import {
@@ -124,7 +129,9 @@ export default function Revistas() {
   const catalogs = useCatalogs(),
     { offline, manage } = useNetwork(),
     { canEdit } = useSession(),
-    c = useColors();
+    c = useColors(),
+    products = useProducts(),
+    brands = useMemo(() => brandNames(products), [products]);
   const { marca, estado, excluir, tema, perfil } = useLocalSearchParams();
   const [brand, select] = useState<string>(
     brands[Number(marca) - 1] ?? "Todas",

@@ -19,7 +19,7 @@ type Real = {
 export const products: Product[] = (catalogo.products as Real[]).map((r) => ({
   sku: r.sku,
   name: r.name,
-  brand: r.brand as Product["brand"],
+  brand: r.brand,
   line: r.line,
   kind: [r.type, r.volume ?? r.fragrance].filter(Boolean).join(" · ") || r.line,
   cost: r.cost,
