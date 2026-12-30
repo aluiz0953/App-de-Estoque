@@ -139,6 +139,7 @@ export function Tap({
   label,
   disabled,
   selected,
+  checked,
 }: {
   onPressIn?: () => void;
   onPressOut?: () => void;
@@ -148,7 +149,21 @@ export function Tap({
   label?: string;
   disabled?: boolean;
   selected?: boolean;
+  /** Presente = caixa de seleção (ligada ou desligada). */
+  checked?: boolean;
 }) {
+  const box = checked !== undefined;
+  // Na web o react-native-web ignora accessibilityState e só aceita Espaço em botões.
+  const web = Platform.OS === "web" && {
+    "aria-pressed": selected,
+    onKeyDown: box
+      ? (e: { nativeEvent: { key: string }; preventDefault(): void }) => {
+          if (e.nativeEvent.key !== " ") return;
+          e.preventDefault();
+          onPress();
+        }
+      : undefined,
+  };
   const c = useColors(),
     [focus, set] = useState(false),
     [hover, hovering] = useState(false);
@@ -159,8 +174,10 @@ export function Tap({
       onHoverIn={Platform.OS === "web" ? () => hovering(true) : undefined}
       onHoverOut={Platform.OS === "web" ? () => hovering(false) : undefined}
       accessibilityLabel={label}
-      accessibilityRole="button"
-      accessibilityState={{ disabled, selected }}
+      accessibilityRole={box ? "checkbox" : "button"}
+      accessibilityState={{ disabled, selected, checked }}
+      aria-checked={checked}
+      {...web}
       disabled={disabled}
       onFocus={() => set(true)}
       onBlur={() => set(false)}
@@ -174,7 +191,8 @@ export function Tap({
             outlineColor: c.accent,
             outlineOffset: 2,
           },
-        { opacity: disabled ? 0.55 : pressed ? 0.65 : hover ? 0.9 : 1 },
+        { opacity: disabled ? 0.55 : pressed ? 0.65 : 1 },
+        hover && { filter: "brightness(0.95)" }, // opacidade tiraria o contraste do texto
       ]}
     >
       {children}
@@ -183,12 +201,15 @@ export function Tap({
 }
 export function Button({
   title,
+  label,
   icon: Icon,
   secondary,
   onPress,
   disabled,
 }: {
   title: string;
+  /** Para o leitor de tela, quando vários botões têm o mesmo título. */
+  label?: string;
   icon?: LucideIcon;
   secondary?: boolean;
   onPress: () => void;
@@ -209,6 +230,7 @@ export function Button({
   }));
   return (
     <Tap
+      label={label}
       onPressIn={() => press(0.97)}
       onPressOut={() => press(1)}
       disabled={disabled}
@@ -287,6 +309,38 @@ export function Input({
     </View>
   );
 }
+// O leitor de tela só fala o que muda dentro de uma região que já existia. Por isso a região dos erros e
+// resultados fica montada mesmo vazia (fora do fluxo, para não abrir espaço na tela).
+export function Note({
+  children,
+  error = false,
+  live = error,
+}: {
+  children: ReactNode;
+  error?: boolean;
+  /** Resultado de uma ação: o leitor de tela fala assim que aparece. Erro sempre fala. */
+  live?: boolean;
+}) {
+  const c = useColors();
+  if (!children && !live) return null;
+  const text = !!children && (
+    <T v={error ? "label" : "meta"} color={error ? c.danger[1] : c.secondary}>
+      {children}
+    </T>
+  );
+  return live ? (
+    <View
+      collapsable={false}
+      role={error ? "alert" : "status"}
+      accessibilityLiveRegion={error ? "assertive" : "polite"}
+      style={!children && { position: "absolute" }}
+    >
+      {text}
+    </View>
+  ) : (
+    text
+  );
+}
 export function Pill({ tone, children }: { tone: Tone; children: ReactNode }) {
   const c = useColors();
   return (
@@ -325,11 +379,13 @@ export function Metric({
 export function Row({
   children,
   onPress,
+  selected,
   last,
   arrow = true,
 }: {
   children: ReactNode;
   onPress?: () => void;
+  selected?: boolean;
   last?: boolean;
   arrow?: boolean;
 }) {
@@ -343,7 +399,7 @@ export function Row({
     },
   ];
   return onPress ? (
-    <Tap style={style} onPress={onPress}>
+    <Tap style={style} selected={selected} onPress={onPress}>
       {children}
       {arrow && <ChevronRight color={c.muted} size={s.page} />}
     </Tap>
@@ -494,6 +550,7 @@ export function Sheet({
           ]}
         />
         <Pressable
+          accessibilityRole="button"
           accessibilityLabel="Fechar painel"
           onPress={close}
           style={{ position: "absolute", inset: 0 }}
@@ -560,11 +617,10 @@ export function Toast({
   success?: number;
 }) {
   const c = useColors();
-  const { panel, open } = usePopup();
+  const { panel } = usePopup();
   return (
     <Animated.View
       pointerEvents="none"
-      accessibilityLiveRegion={open ? "polite" : "none"}
       style={[
         panel,
         ui.row,
@@ -608,7 +664,7 @@ export function State({
           {body}
         </T>
       )}
-      {retry && <Button title="Tentar novamente" onPress={retry} />}
+      {retry && <Button title="Tentar de novo" onPress={retry} />}
     </View>
   );
 }

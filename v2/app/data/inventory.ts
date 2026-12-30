@@ -20,7 +20,7 @@ export const available = (p: Product) =>
 export const filters = [
   "Todos",
   "Vencidos",
-  "Vencem em 30 dias",
+  "Vencem em até 30 dias",
   "Estoque baixo",
   "Sem estoque",
   "Disponíveis",
@@ -44,7 +44,9 @@ export function matches(p: Product, i: number) {
   }
 }
 export const money = (n: number) => "R$ " + n.toFixed(2).replace(".", ",");
-export const date = (d: string) => d.split("-").reverse().join("/");
+export const NO_EXPIRY = "9999-12-31"; // o servidor aceita lote sem validade: não vence e sai por último
+export const date = (d: string) =>
+  d === NO_EXPIRY ? "data não informada" : d.split("-").reverse().join("/");
 export const normalize = (v: string) =>
   v
     .toLowerCase()

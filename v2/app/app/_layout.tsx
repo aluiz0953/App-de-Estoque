@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { Stack, router, usePathname } from "expo-router";
 import { useSession } from "@/data/context";
+import { DEMO } from "@/data/config";
 import { tutorialSeen } from "@/data/tutorial";
 import { readPref } from "@/theme/preference";
 import { StatusBar } from "expo-status-bar";
@@ -37,6 +38,16 @@ function TutorialGate() {
   }, [account, path]);
   return null;
 }
+// Na web dá para abrir o endereço de uma tela interna direto: sem sessão, vai para o login.
+function SessionGate() {
+  const { account } = useSession(),
+    path = usePathname();
+  useEffect(() => {
+    if (!DEMO && !account && path !== "/login" && path !== "/")
+      router.replace("/login");
+  }, [account, path]);
+  return null;
+}
 function Shell() {
   const [ok, error] = useFonts({
     PlusJakartaSans_400Regular,
@@ -50,6 +61,7 @@ function Shell() {
     <GestureHandlerRootView style={[ui.grow, { backgroundColor: c.canvas }]}>
       <StatusBar style={c === dark ? "light" : "dark"} />
       <Provider fontsReady={ok || !!error}>
+        <SessionGate />
         <TutorialGate />
         <UpdateNotice />
         <Stack

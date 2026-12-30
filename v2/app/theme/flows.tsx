@@ -20,7 +20,14 @@ import Eye from "lucide-react-native/icons/eye";
 import EyeOff from "lucide-react-native/icons/eye-off";
 import LockKeyhole from "lucide-react-native/icons/lock-keyhole";
 
-import { useSession, useToday, useProducts, useCommit } from "@/data/context";
+import {
+  useSession,
+  useToday,
+  useProducts,
+  useCommit,
+  useQueue,
+} from "@/data/context";
+import { attentionOf, eventKey } from "@/data/sync";
 import {
   available,
   normalize,
@@ -41,12 +48,27 @@ import {
   Row,
   State,
   Page,
+  Note,
   ui,
   s,
   r,
   useColors,
 } from "./ui";
 
+/** Tela aberta por "Corrigir": o lançamento recusado que ela substitui ao salvar (useSave). */
+export function useCorrection() {
+  const { corrigir } = useLocalSearchParams(),
+    queue = useQueue();
+  return useState(() =>
+    attentionOf(queue).find((e) => eventKey(e) === corrigir),
+  )[0];
+}
+function Refused() {
+  const e = useCorrection();
+  return e ? (
+    <Note error>{"Lançamento recusado. " + e.attention}</Note>
+  ) : null;
+}
 export function Screen({
   title,
   children,
@@ -101,6 +123,7 @@ export function Screen({
           <Sync />
         </View>
         {!tab && <T v="title">{title}</T>}
+        {form && <Refused />}
         <Load name={title.toLowerCase()}>
           {form && !canMove ? (
             <State
@@ -126,22 +149,7 @@ export function Panel({ children }: { children: ReactNode }) {
     <View style={[ui.panel, { backgroundColor: c.surface }]}>{children}</View>
   );
 }
-export function Note({
-  children,
-  error = false,
-}: {
-  children: ReactNode;
-  error?: boolean;
-}) {
-  const c = useColors();
-  return children ? (
-    <View accessibilityLiveRegion="polite">
-      <T v={error ? "label" : "meta"} color={error ? c.danger[1] : c.secondary}>
-        {children}
-      </T>
-    </View>
-  ) : null;
-}
+export { Note };
 export function Password(props: ComponentProps<typeof Input>) {
   const c = useColors(),
     [show, toggle] = useState(false);
@@ -401,6 +409,7 @@ export function Quantity({
 }
 export function useSave() {
   const commit = useCommit(),
+    { corrigir } = useLocalSearchParams(),
     [error, fail] = useState(""),
     [busy, set] = useState(false);
   async function save(
@@ -413,7 +422,12 @@ export function useSave() {
     set(true);
     fail("");
     try {
-      const id = await commit(sku, a, message);
+      const id = await commit(
+        sku,
+        a,
+        message,
+        corrigir ? String(corrigir) : undefined,
+      );
       done(id);
     } catch (e) {
       fail((e as Error).message);

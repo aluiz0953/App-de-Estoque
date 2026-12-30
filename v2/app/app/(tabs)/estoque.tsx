@@ -240,6 +240,7 @@ export default function Inventory() {
                 <Row
                   key={name}
                   arrow={false}
+                  selected={selection[sheet] === i}
                   onPress={() => {
                     set(selection.map((v, j) => (j === sheet ? i : v)));
                     show(-1);

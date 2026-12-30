@@ -4,8 +4,10 @@ import { View } from "react-native";
 import { useMemo, useState } from "react";
 import { usePreventRemove, useLocalSearchParams } from "expo-router";
 import { useProducts, useSession } from "@/data/context";
+import { DEMO } from "@/data/config";
 import { examples, type Receipt, type Product } from "@/data/fixtures";
 import { change, date, money, total } from "@/data/inventory";
+import { receiptOf } from "@/data/sync";
 import {
   Screen,
   usePicker,
@@ -14,12 +16,14 @@ import {
   Note,
   ProductName,
   useSave,
+  useCorrection,
   leave,
 } from "@/theme/flows";
 import { Button, Sheet, T, Input, Row, ui } from "@/theme/ui";
 
 export default function Entry() {
-  const { sku, etapa } = useLocalSearchParams(),
+  const { sku, etapa: step } = useLocalSearchParams(),
+    etapa = DEMO && step, // romaneio de exemplo: nunca no app de verdade
     store = { products: useProducts() },
     { role } = useSession(),
     { error, fail, busy, save } = useSave();
@@ -30,11 +34,16 @@ export default function Entry() {
     [store.products],
   );
   const example = etapa === "editar" ? sampleReceipt[0] : undefined;
+  const refused = useCorrection();
   const [editing, edit] = useState<number | undefined>(example ? 0 : undefined),
     [items, set] = useState<Receipt[]>(
-      etapa === "revisao" || example ? sampleReceipt : [],
+      etapa === "revisao" || example
+        ? sampleReceipt
+        : refused
+          ? receiptOf(refused)
+          : [],
     ),
-    [review, show] = useState(etapa === "revisao"),
+    [review, show] = useState(etapa === "revisao" || !!refused),
     [p, pick] = useState(product(example?.sku ?? String(sku))),
     [code, setCode] = useState(example?.lot.code ?? ""),
     [expiry, setExpiry] = useState(example ? date(example.lot.expiry) : ""),
@@ -244,9 +253,14 @@ export default function Entry() {
       )}
       <Presence>
         {discard && (
-          <Sheet title="Descartar romaneio?" close={() => ask(undefined)}>
+          <Sheet
+            title={refused ? "Sair da correção?" : "Descartar romaneio?"}
+            close={() => ask(undefined)}
+          >
             <T>
-              Os dados desta entrada serão perdidos. O estoque não vai mudar.
+              {refused
+                ? "Suas mudanças serão perdidas. O lançamento recusado continua na lista de sincronização."
+                : "Os dados desta entrada serão perdidos. O estoque não vai mudar."}
             </T>
             <Button
               title="Continuar conferindo"
@@ -254,7 +268,7 @@ export default function Entry() {
             />
             <Button
               secondary
-              title="Descartar e sair"
+              title={refused ? "Sair sem corrigir" : "Descartar e sair"}
               onPress={() => exitDraft(discard)}
             />
           </Sheet>

@@ -28,6 +28,7 @@
     "web": {
       "bundler": "metro",
       "output": "single",
+      "lang": "pt-BR",
       "favicon": "./assets/logo-tico-e-tica.png"
     },
     "ios": {

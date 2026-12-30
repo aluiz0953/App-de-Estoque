@@ -84,6 +84,8 @@ export type Req = {
   idem?: boolean | string;
   /** Rotas públicas (login): sem Bearer e sem disparar onUnauthorized. */
   anonymous?: boolean;
+  /** Token desta chamada, no lugar do da sessão atual. */
+  token?: string;
 };
 
 export type Api = ReturnType<typeof createClient>;
@@ -113,7 +115,7 @@ export function createClient(o: Options) {
       "X-Client": "app",
       Accept: "application/json",
     };
-    const token = r.anonymous ? null : o.getToken();
+    const token = r.anonymous ? null : (r.token ?? o.getToken());
     if (token) headers.Authorization = "Bearer " + token;
     if (key) headers["Idempotency-Key"] = key;
     if (r.body !== undefined) headers["Content-Type"] = "application/json";
@@ -208,9 +210,9 @@ export function createClient(o: Options) {
           anonymous: true,
         })
       ).data,
-    logout: async () => {
+    logout: async (token?: string) => {
       try {
-        await request("POST", "/api/auth/logout", { body: {} });
+        await request("POST", "/api/auth/logout", { body: {}, token });
       } catch {
         /* sem rede: o token é descartado do aparelho de qualquer forma */
       }

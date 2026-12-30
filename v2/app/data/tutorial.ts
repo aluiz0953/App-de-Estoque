@@ -31,8 +31,8 @@ const all: Step[] = [
   },
   {
     id: "revistas",
-    title: "Revistas e sem internet",
-    text: "Veja as revistas das marcas. Sem internet, o app guarda e sincroniza depois.",
+    title: "Revistas e uso sem conexão",
+    text: "Veja as revistas das marcas. Sem conexão, o app guarda os lançamentos e envia depois.",
   },
 ];
 export function tutorialSteps(role: string): Step[] {

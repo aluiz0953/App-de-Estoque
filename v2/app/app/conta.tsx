@@ -46,9 +46,9 @@ export default function Account() {
               {account} · {roleNames[role]}
             </Note>
             {me && <Note>{me.email}</Note>}
-            {failed && (
-              <Note error>Não foi possível carregar o nome e o e-mail.</Note>
-            )}
+            <Note error>
+              {failed && "Não foi possível carregar o nome e o e-mail."}
+            </Note>
           </View>
         </Row>
         {role === "ADMIN" && (
@@ -56,7 +56,7 @@ export default function Account() {
             <UsersRound color={c.accent} />
             <View style={ui.grow}>
               <T v="strong">Equipe</T>
-              <Note>Liberar acesso, mudar papel e redefinir senha</Note>
+              <Note>Liberar acesso, mudar perfil e redefinir senha</Note>
             </View>
           </Row>
         )}
@@ -128,7 +128,7 @@ function ChangePassword({ blocked }: { blocked: boolean }) {
             precisar entrar de novo.
           </Note>
           <Note error>{error}</Note>
-          {done && <Note>Senha trocada.</Note>}
+          <Note live>{done && "Senha trocada."}</Note>
           <Button
             title={busy ? "Trocando…" : "Trocar senha"}
             disabled={busy}

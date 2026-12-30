@@ -3,6 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createClient, ApiError } = require("../data/api.ts");
 const S = require("../data/sync.ts");
+const I = require("../data/inventory.ts");
 
 const res = (status, body, headers = {}) => ({
   status,
@@ -397,6 +398,267 @@ test("confirmar pedido com estoque insuficiente vira atenção; confirmar sem si
   assert.match(out.attention[S.eventKey(q[1])], /ainda não chegou/);
 });
 
+// ---------------------------------------------------------------- recusados: só as linhas recusadas ficam
+const romaneio = (at, items) =>
+  ev(
+    { type: "romaneio", items: items.map(([sku, l]) => ({ sku, lot: l })) },
+    items[0][0],
+    at,
+  );
+const answer = (states) => async (call) =>
+  res(200, {
+    resultados: call.body.mutacoes.flatMap((m) => {
+      const s = states(m);
+      return s ? [{ id: m.id, ...s }] : [];
+    }),
+  });
+const aceita = { estado: "APLICADA", http: 201 };
+const recusa = {
+  estado: "CONFLITO",
+  http: 409,
+  codigo: "LOTE_DUPLICADO",
+  mensagem: "Este lote já existe.",
+};
+
+test("romaneio recusado em parte: só a linha recusada fica na fila, e o histórico não repete as aceitas", async () => {
+  const at = 5000;
+  const q = romaneio(at, [
+    ["A", lot("L1")],
+    ["B", lot("L2")],
+    ["A", lot("L3")],
+  ]);
+  // o lançamento de verdade: estoque e histórico locais já contam as três linhas
+  const st = I.change(store([]), q, "ADMIN");
+  const { api } = client(
+    answer((m) => (m.payload.numeroLote === "L2" ? recusa : aceita)),
+  );
+  const out = await S.push(api, st);
+  assert.deepEqual(out.done, []);
+  const next = S.applyOutcome(st, out);
+  assert.equal(st.queue[0].action.items.length, 3); // applyOutcome não altera o que recebeu
+  assert.equal(next.queue.length, 1);
+  assert.deepEqual(
+    next.queue[0].action.items.map((i) => i.lot.code),
+    ["L2"],
+  );
+  assert.equal(next.queue[0].attention, "Este lote já existe.");
+  assert.equal(S.eventKey(next.queue[0]), S.eventKey(q));
+  assert.equal(S.applyOutcome(next, out).queue[0], next.queue[0]); // repetir não encolhe de novo
+  const mov = (id, sku, quantidade) => ({
+    id,
+    tipo: "ENTRADA",
+    quantidade,
+    motivo: "COMPRA_RECEBIDA",
+    dataMovimentacao: new Date(at).toISOString(),
+    produto: { sku },
+  });
+  const pulled = S.applyPull(next, {
+    products: [],
+    lots: {},
+    orders: null,
+    movements: [mov(2, "A", 5), mov(1, "A", 5)],
+  });
+  assert.deepEqual(
+    pulled.store.movements.map((m) => m.id ?? m.lots[0]),
+    ["L2", "s2", "s1"],
+  );
+});
+
+test("romaneio com linha sem resposta ou transitória volta inteiro, com os mesmos ids", async () => {
+  const q = romaneio(
+    1,
+    Array.from({ length: 25 }, (_, i) => ["A", lot("L" + i)]),
+  );
+  const st = store([q]);
+  const ids = [];
+  let falha = true;
+  const { api } = client(async (call) => {
+    ids.push(...call.body.mutacoes.map((m) => m.id));
+    if (falha && call.body.mutacoes.length === 5) return new Error("caiu");
+    return answer((m) => (m.id.endsWith("#3") ? recusa : aceita))(call);
+  });
+  const out = await S.push(api, st);
+  assert.equal(out.stop, "offline");
+  const next = S.applyOutcome(st, out);
+  assert.equal(next.queue[0].action.items.length, 25);
+  assert.equal(next.queue[0].attention, undefined);
+  const first = ids.splice(0);
+  falha = false;
+  const again = S.applyOutcome(next, await S.push(api, next));
+  assert.deepEqual(ids, first);
+  assert.deepEqual(
+    again.queue[0].action.items.map((i) => i.lot.code),
+    ["L3"],
+  );
+  const slow = client(
+    answer((m) =>
+      m.id.endsWith("#0") ? recusa : { estado: "ERRO_TRANSITORIO" },
+    ),
+  );
+  const r = await S.push(slow.api, st);
+  assert.equal(r.stop, "retry");
+  assert.equal(S.applyOutcome(st, r).queue[0], q);
+});
+
+test("segunda chamada recusada por inteiro: as linhas que já entraram saem da fila", async () => {
+  const q = romaneio(
+    1,
+    Array.from({ length: 22 }, (_, i) => ["A", lot("L" + i)]),
+  );
+  const { api } = client((call) =>
+    call.body.mutacoes.length === 2
+      ? res(403, {})
+      : answer(() => aceita)(call),
+  );
+  const out = await S.push(api, store([q]));
+  const [e] = S.applyOutcome(store([q]), out).queue;
+  assert.deepEqual(
+    e.action.items.map((i) => i.lot.code),
+    ["L20", "L21"],
+  );
+  assert.match(e.attention, /perfil/);
+});
+
+test("corrigir troca o recusado pelo novo de uma vez; se o novo não serve, o recusado continua", async () => {
+  const estoque = [prod("A", 1, { lots: [lot("L1", 5)] }), prod("B", 2)];
+  const recusado = {
+    ...ev({ type: "retirar", qty: 9, reason: "Venda" }, "A", 10),
+    attention: "Estoque insuficiente no servidor.",
+  };
+  const outro = {
+    ...romaneio(20, [["B", lot("X")]]),
+    attention: "Este lote já existe.",
+  };
+  const antigo = { sku: "A", qty: -9, reason: "Venda", at: 10, lots: ["L1"] };
+  const st = { ...store([recusado, outro], estoque), movements: [antigo] };
+  const novo = (qty) =>
+    ev({ type: "retirar", qty, reason: "Venda" }, "A", 30);
+  const key = S.eventKey(recusado);
+  assert.throws(
+    () => S.correct(st, key, novo(6), "ADMIN"),
+    /Estoque insuficiente/,
+  );
+  assert.equal(st.queue.length, 2);
+  const next = S.correct(st, key, novo(2), "ADMIN");
+  assert.deepEqual(
+    next.queue.map((e) => e.at),
+    [20, 30],
+  );
+  assert.equal(I.available(next.products[0]), 3); // só a corrigida conta
+  assert.deepEqual(
+    next.movements.map((m) => m.at),
+    [30],
+  );
+  // a tela reaberta não lança duas vezes
+  assert.throws(
+    () => S.correct(next, key, novo(1), "ADMIN"),
+    /já foi corrigido ou descartado/,
+  );
+});
+
+test("a troca é gravada numa transação só, sem deixar o recusado no aparelho", async () => {
+  const { DatabaseSync } = require("node:sqlite");
+  const { sqlite } = require("../data/sql.ts");
+  const { delta, queueRewritten } = require("../data/storage.ts");
+  const file = new DatabaseSync(":memory:");
+  let transactions = 0;
+  const db = await sqlite({
+    execAsync: async (s) => file.exec(s),
+    runAsync: async (s, ...a) => file.prepare(s).run(...a),
+    getAllAsync: async (s) => file.prepare(s).all(),
+    withTransactionAsync: async (fn) => (transactions++, await fn()),
+  });
+  const st = I.change(
+    store([], [prod("A", 1, { lots: [lot("L1", 5)] })]),
+    ev({ type: "retirar", qty: 4, reason: "Venda" }, "A", 10),
+    "ADMIN",
+  );
+  st.queue = [{ ...st.queue[0], attention: "x" }];
+  await db.write({ ...delta(st), catalogs: [] }, false, [], true);
+  const next = S.correct(
+    st,
+    S.eventKey(st.queue[0]),
+    ev({ type: "retirar", qty: 1, reason: "Venda" }, "A", 30),
+    "ADMIN",
+  );
+  transactions = 0;
+  await db.write(
+    delta(next, st, S.REWRITTEN),
+    queueRewritten(next, st),
+    [],
+    false,
+    S.REWRITTEN,
+  );
+  assert.equal(transactions, 1);
+  const saved = await db.read();
+  assert.deepEqual(
+    saved.queue.map((e) => e.at),
+    [30],
+  );
+  assert.deepEqual(
+    saved.movements.map((m) => m.at),
+    [30],
+  );
+  file.close();
+});
+
+test("descartar um recusado não mexe nos outros e leva junto o pedido que só existia aqui", () => {
+  const pedido = {
+    ...ev({ type: "novo", customer: "Rita", items: [{ sku: "A", qty: 1 }] }, "A", 7),
+    attention: "x",
+  };
+  const outro = {
+    ...ev({ type: "retirar", qty: 1, reason: "Venda" }, "A", 8),
+    attention: "y",
+  };
+  const pendente = ev({ type: "retirar", qty: 1, reason: "Venda" }, "A", 9);
+  const st = store([pedido, outro, pendente], undefined, [
+    { id: 7, customer: "Rita", items: [], status: "Pendente" },
+    { id: 3, sid: 3, customer: "Ana", items: [], status: "Pendente" },
+  ]);
+  st.movements = [8, 9].map((at) => ({ sku: "A", qty: -1, at, lots: ["L"] }));
+  const one = S.discardAttention(st, S.eventKey(pedido));
+  assert.deepEqual(one.queue, [outro, pendente]);
+  assert.deepEqual(
+    one.orders.map((o) => o.id),
+    [3],
+  );
+  assert.equal(one.movements.length, 2);
+  const all = S.discardAttention(st);
+  assert.deepEqual(all.queue, [pendente]); // o que ainda vai subir fica
+  assert.deepEqual(
+    all.movements.map((m) => m.at),
+    [9],
+  );
+});
+
+test("Corrigir abre a tela certa preenchida; o que não dá para corrigir só tem Descartar", () => {
+  const r = ev({ type: "retirar", qty: 3, reason: "Brinde" }, "A", 1);
+  assert.deepEqual(S.correction(r), {
+    pathname: "/retirar",
+    params: {
+      corrigir: S.eventKey(r),
+      sku: "A",
+      motivo: "Brinde",
+      quantidade: "3",
+    },
+  });
+  const e = romaneio(2, [["A", lot("L1")]]);
+  assert.deepEqual(S.correction(e), {
+    pathname: "/entrada",
+    params: { corrigir: S.eventKey(e) },
+  });
+  assert.deepEqual(S.receiptOf(e), e.action.items);
+  assert.deepEqual(
+    S.receiptOf(ev({ type: "entrada", lot: lot("L9") }, "B", 3)),
+    [{ sku: "B", lot: lot("L9") }],
+  );
+  const n = ev({ type: "novo", customer: "Rita", items: [] }, "A", 4);
+  assert.equal(S.correction(n).pathname, "/novo-pedido");
+  for (const type of ["confirmar", "cancelar", "editar", "arquivar"])
+    assert.equal(S.correction(ev({ type }, "A", 5)), undefined);
+});
+
 // ---------------------------------------------------------------- servidor → app
 const sp = (sku, id, extra = {}) => ({
   id,
@@ -554,19 +816,113 @@ test("pedidos e movimentações: servidor substitui; o que só existe local (fil
   assert.equal(r.store.movements[2].at, Date.parse("2026-12-16T09:00:00.000Z"));
 });
 
-test("pull baixa lotes só dos produtos com saldo e tolera 403 em pedidos/movimentações", async () => {
+test("pull busca todos os lotes numa chamada só, com 290 produtos em estoque, e tolera 403 em pedidos/movimentações", async () => {
+  const ids = Array.from({ length: 290 }, (_, i) => i + 1);
   const { api, calls } = client(({ path }) => {
     if (path === "/api/produtos")
-      return res(200, [sp("A", 1, { quantidadeTotal: 3 }), sp("B", 2)]);
-    if (path === "/api/estoque/lotes/1")
-      return res(200, [
-        { numeroLote: "L", dataValidade: "2030-01-01", quantidade: 3 },
-      ]);
+      return res(
+        200,
+        // quantidadeTotal só conta lote ATIVO: o produto 1 tem saldo, mas todo vencido
+        ids.map((id) =>
+          sp("P" + id, id, { quantidadeTotal: id === 1 ? 0 : 3 }),
+        ),
+      );
+    if (path === "/api/estoque/lotes")
+      return res(
+        200,
+        ids.map((id) => ({
+          produtoId: id,
+          numeroLote: "L" + id,
+          quantidade: 3,
+          dataValidade: id === 1 ? "2020-01-01" : "2030-01-01",
+          precoCustoLoteCentavos: null,
+        })),
+      );
     return res(403, { message: "Seu perfil não permite" });
   });
   const p = await S.pull(api);
   assert.equal(p.orders, null);
   assert.equal(p.movements, null);
-  assert.deepEqual(Object.keys(p.lots), ["1"]);
-  assert.ok(!calls.some((c) => c.path === "/api/estoque/lotes/2"));
+  assert.deepEqual(
+    calls.filter((c) => c.path.includes("lotes")).map((c) => c.path),
+    ["/api/estoque/lotes"],
+  );
+  assert.equal(calls.length, 4);
+  const { products } = S.applyPull(store([], []), p).store;
+  assert.equal(products.length, 290);
+  assert.ok(products.every((x) => x.lots.length === 1));
+  assert.deepEqual(products[0].lots, [
+    { code: "L1", expiry: "2020-01-01", qty: 3, cost: 0 },
+  ]); // o vencido continua aparecendo
+});
+
+test("lote sem validade não quebra a lista, não vence e sai por último", () => {
+  const lots = [
+    { numeroLote: "SEM", dataValidade: null, quantidade: 1 },
+    { numeroLote: "COM", dataValidade: "2030-01-01", quantidade: 1 },
+  ];
+  const p = S.mapProduct(sp("A", 1), lots);
+  assert.deepEqual(
+    I.active(p).map((l) => l.code),
+    ["COM", "SEM"],
+  );
+  assert.equal(I.date(I.active(p)[1].expiry), "data não informada");
+});
+
+test("o motivo escolhido no app é o mesmo antes e depois de sincronizar", async () => {
+  const { api, calls } = client(({ body }) =>
+    res(200, {
+      resultados: body.mutacoes.map((m) => ({ id: m.id, estado: "APLICADA" })),
+    }),
+  );
+  const q = I.reasons.map((reason, i) =>
+    ev({ type: "retirar", qty: 1, reason }, "A", i + 1),
+  );
+  await S.push(api, store(q));
+  const sent = calls[0].body.mutacoes.map((m) => m.payload);
+  assert.deepEqual(
+    sent.filter((p) => p.motivo === "OUTRO").map((p) => p.detalhe),
+    ["Uso interno", "Brinde"],
+  );
+  assert.ok(sent.every((p) => p.motivo === "OUTRO" || !("detalhe" in p)));
+  const back = (p) =>
+    S.mapMovement({
+      id: 1,
+      tipo: "SAIDA",
+      quantidade: 1,
+      produto: { sku: "A" },
+      dataMovimentacao: "2026-12-17T10:00:00.000Z",
+      detalhe: null,
+      ...p,
+    }).reason;
+  assert.deepEqual(sent.map(back), I.reasons);
+  assert.equal(
+    back({ motivo: "VENDA", detalhe: "Pedido confirmado" }),
+    "Pedido confirmado",
+  );
+  assert.equal(back({ motivo: "OUTRO", detalhe: undefined }), "Outro"); // registro antigo
+});
+
+test("retirada que a 2.1.0 já tinha enviado sem detalhe não vira recusa nem duplica", async () => {
+  const sent = [];
+  const { api } = client(({ body }) => {
+    sent.push(body.mutacoes);
+    return res(200, {
+      resultados: body.mutacoes.map((m) =>
+        m.payload.detalhe
+          ? {
+              id: m.id,
+              estado: "CONFLITO",
+              http: 422,
+              codigo: "IDEMPOTENCY_KEY_REUTILIZADA",
+            }
+          : { id: m.id, estado: "DUPLICADA", http: 200 },
+      ),
+    });
+  });
+  const q = [ev({ type: "retirar", qty: 1, reason: "Brinde" }, "A", 1)];
+  const out = await S.push(api, store(q));
+  assert.deepEqual(out.done, [S.eventKey(q[0])]);
+  assert.deepEqual(out.attention, {});
+  assert.equal(sent[1][0].id, sent[0][0].id);
 });

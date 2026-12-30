@@ -34,11 +34,12 @@ const MagazineRow = memo(function MagazineRow({
         {pending ? (
           <Pill tone="warning">Processando</Pill>
         ) : offline &&
+          (DEMO || item.oficial) && // as adicionadas aqui não têm imagem para salvar
           (saved.length || item.salvas.includes(0) || !item.oficial) ? (
           <T v="label" color={saved.length ? c.accent : c.secondary}>
             {saved.length
               ? saved.length + " de " + item.totalPaginas + " salvas"
-              : "Requer conexão"}
+              : "Precisa de conexão"}
           </T>
         ) : null}
       </View>
@@ -104,6 +105,7 @@ import Plus from "lucide-react-native/icons/plus";
 import Trash2 from "lucide-react-native/icons/trash-2";
 import { brands } from "@/data/fixtures";
 import { useCatalogs, useNetwork, useSession } from "@/data/context";
+import { DEMO } from "@/data/config";
 import { Screen, Choice, Panel, Note } from "@/theme/flows";
 import {
   Tap,
@@ -133,7 +135,7 @@ export default function Revistas() {
   const selected = catalogs.find((r) => r.id === remove);
   const rows = useMemo(
     () =>
-      estado === "processando"
+      DEMO && estado === "processando"
         ? [processamento]
         : catalogs.filter((r) => brand === "Todas" || brand === r.marcaNome),
     [brand, catalogs, estado],
@@ -216,9 +218,9 @@ export default function Revistas() {
               A revista e todas as páginas salvas serão removidas deste
               aparelho.
             </T>
-            {error && (
-              <Note error>Não foi possível excluir. Tente novamente.</Note>
-            )}
+            <Note error>
+              {error && "Não foi possível excluir. Tente de novo."}
+            </Note>
             <Tap
               disabled={busy}
               style={[ui.center, { backgroundColor: c.danger[0] }]}
