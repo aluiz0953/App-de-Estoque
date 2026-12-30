@@ -43,12 +43,14 @@ export const reasonIn: Record<string, string> = {
   CORRECAO_CONTAGEM: "Ajuste",
   OUTRO: "Outro",
 };
-export const statusIn = (s: string): Order["status"] =>
-  s === "PENDENTE"
-    ? "Pendente"
-    : s === "CANCELADO"
-      ? "Cancelado"
-      : "Confirmado";
+const statuses: Record<string, Order["status"]> = {
+  PENDENTE: "Pendente",
+  CONFIRMADO: "Confirmado",
+  ENVIADO: "Enviado",
+  ENTREGUE: "Entregue",
+  CANCELADO: "Cancelado",
+};
+export const statusIn = (s: string) => statuses[s] ?? "Confirmado";
 
 /** Mensagem curta em português para o que o servidor recusou. */
 export function human(

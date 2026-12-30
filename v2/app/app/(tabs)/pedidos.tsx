@@ -45,8 +45,17 @@ export default function Orders() {
   const data = useMemo(() => {
     const result: Item[] = [];
     if (orders.length)
-      for (const status of ["Pendente", "Confirmado", "Cancelado"]) {
+      for (const status of [
+        "Pendente",
+        "Confirmado",
+        "Enviado",
+        "Entregue",
+        "Cancelado",
+      ]) {
         const rows = orders.filter((o) => o.status === status);
+        // enviado e entregue só aparecem quando há algum
+        if (!rows.length && (status === "Enviado" || status === "Entregue"))
+          continue;
         result.push({ status, empty: !rows.length });
         rows.forEach((o, i) =>
           result.push({ o, first: i === 0, last: i === rows.length - 1 }),

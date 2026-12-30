@@ -34,7 +34,7 @@ export type Order = {
   id: number;
   customer: string;
   items: Line[];
-  status: "Pendente" | "Confirmado" | "Cancelado";
+  status: "Pendente" | "Confirmado" | "Enviado" | "Entregue" | "Cancelado";
   sid?: number; // id no servidor (o id local é o instante da criação)
 };
 export function day(offset = 0, base = new Date()) {
