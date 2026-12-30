@@ -18,6 +18,13 @@ const linhas = (ip: string, n: number) =>
 const curto = (l: Linha[]) => l.map((x) => [x.method, x.endpoint, x.status_code, x.usuario_id]);
 
 describe("auditoria (RNF10)", () => {
+  it("rota inexistente sem sessão não grava linha (não dá para encher o log com lixo)", async () => {
+    await req(null, "POST", "/nada-aqui", {});
+    await req(null, "POST", "/nada-aqui", {});
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await contar("audit_logs")).toBe(0);
+  });
+
   it("entrada e retirada pelo sync: uma linha por mutação, com data, IP, operação, status e usuário", async () => {
     const { token, id } = await tokenDe("OPERATOR");
     const p = await criarProduto();

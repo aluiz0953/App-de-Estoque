@@ -125,12 +125,18 @@ export const cors: MiddlewareHandler<Ctx> = async (c, next) => {
 };
 
 /** Auditoria: toda chamada que altera (GET/HEAD não). Gravada depois da resposta (waitUntil); no sync, uma linha por mutação. */
+/** Caminhos que entram no log mesmo sem sessão (tentativas de entrar ou de mexer no estoque e cadastros). */
+const AUDITADO_ANONIMO = /^\/api\/(auth\/|estoque|produtos|usuarios|sync|pedidos|clientes)/;
+
 export const auditoria: MiddlewareHandler<Ctx> = async (c, next) => {
   await next();
   if (["GET", "HEAD", "OPTIONS"].includes(c.req.method)) return;
+  const sessao = c.get("sessao") as { usuarioId: number } | undefined;
+  // sem sessão, só entram no log as tentativas de entrar e de mexer no estoque/cadastros; rota inexistente não entra
+  const caminho = new URL(c.req.url).pathname;
+  if (!sessao && !c.get("auditoriaUsuario") && !AUDITADO_ANONIMO.test(caminho)) return;
   const operacoes = c.get("auditoriaOperacoes");
   const linhas = operacoes?.length ? operacoes : [{ endpoint: new URL(c.req.url).pathname, status: c.res.status }];
-  const sessao = c.get("sessao") as { usuarioId: number } | undefined;
   const gravar = async () => {
     const agora = agoraIso();
     await c.env.DB.batch(
