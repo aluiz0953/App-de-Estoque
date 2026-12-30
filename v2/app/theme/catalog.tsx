@@ -57,23 +57,30 @@ function CatalogImage({
   );
   const [blob, setBlob] = useState<string>();
   useEffect(() => {
-    if (!remote || !web) return;
-    let on = true,
-      local = "";
+    // sem conexão nem tenta: quando ela volta, o efeito roda de novo
+    if (!remote || !web || offline || blob) return;
+    setStatus("loading");
+    let on = true;
     fetch(address(page)!, { headers: authHeaders() })
       .then((r) => {
         if (!r.ok) throw Error();
         return r.blob();
       })
       .then(
-        (b) => on && setBlob((local = URL.createObjectURL(b))),
+        (b) => on && setBlob(URL.createObjectURL(b)),
         () => on && setStatus("error"),
       );
     return () => {
       on = false;
-      if (local) URL.revokeObjectURL(local);
     };
-  }, [remote, web, id, page]);
+  }, [remote, web, id, page, offline]);
+  // à parte: cair a conexão não pode jogar fora a página já baixada
+  useEffect(
+    () => () => {
+      if (blob) URL.revokeObjectURL(blob);
+    },
+    [blob],
+  );
   const uri = remote && web ? blob : address(page);
   useEffect(() => {
     if (!prefetch || !page || status !== "ready") return;
