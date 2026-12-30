@@ -58,6 +58,7 @@ estoque.get("/movimentacoes/historico", async (c) => {
         usuarioId: opt("usuarioId", (v) => inteiro(v, "usuarioId", 1)) as number | undefined,
         tipo: opt("tipo", (v) => oneOf(v, ["ENTRADA", "SAIDA"] as const, "tipo")) as string | undefined,
         motivo: q.motivo || undefined,
+        detalhe: q.detalhe,
         ini: opt("dataInicio", (v) => inicioDiaUtc(dataIso(v, "dataInicio"))) as string | undefined,
         fimExclusivo: opt("dataFim", (v) => inicioDiaUtc(somaDias(dataIso(v, "dataFim"), 1))) as string | undefined,
       },

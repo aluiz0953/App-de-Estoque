@@ -391,7 +391,7 @@ export function applyOutcome(store: Store, o: Outcome): Store {
 }
 
 /** Movimento que o aparelho registrou na hora por este lançamento (só das linhas que ainda estão nele). */
-const ownMovement = (m: Movement, { at, action: a }: Event) =>
+export const ownMovement = (m: Movement, { at, action: a }: Event) =>
   !isServerMovement(m) &&
   m.at === at &&
   (a.type !== "romaneio" ||

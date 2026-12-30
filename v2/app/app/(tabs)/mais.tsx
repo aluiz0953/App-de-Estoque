@@ -48,7 +48,7 @@ export default function More() {
           <History color={c.accent} />
           <View style={ui.grow}>
             <T v="strong">Histórico</T>
-            <Note>Entradas e saídas por período e motivo</Note>
+            <Note>Entradas e saídas, com filtros</Note>
           </View>
         </Row>
         <Row onPress={() => router.push("/tutorial")}>
