@@ -1,0 +1,38 @@
+# Tests and type check of the v2 app and API on every change.
+name: V2 tests
+
+on:
+  push:
+    branches: [master, app-novo]
+  pull_request:
+    branches: [master, app-novo]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.dir }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [v2/app, v2/api]
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ${{ matrix.dir }}/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npx tsc --noEmit
