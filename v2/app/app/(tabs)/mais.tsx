@@ -2,6 +2,7 @@ import { useState } from "react";
 import { router } from "expo-router";
 import Bell from "lucide-react-native/icons/bell";
 import History from "lucide-react-native/icons/history";
+import ChartColumn from "lucide-react-native/icons/chart-column";
 import CircleHelp from "lucide-react-native/icons/circle-help";
 import LogOut from "lucide-react-native/icons/log-out";
 import UserRound from "lucide-react-native/icons/user-round";
@@ -44,6 +45,13 @@ export default function More() {
             </View>
           </Row>
         )}
+        <Row onPress={() => router.push("/relatorio")}>
+          <ChartColumn color={c.accent} />
+          <View style={ui.grow}>
+            <T v="strong">Relatório</T>
+            <Note>Valor do estoque, lucro possível e lotes</Note>
+          </View>
+        </Row>
         <Row onPress={() => router.push("/historico")}>
           <History color={c.accent} />
           <View style={ui.grow}>
