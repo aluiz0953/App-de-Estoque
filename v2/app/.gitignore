@@ -4,3 +4,4 @@ dist/
 *.log
 expo-env.d.ts
 /public/revistas/
+/public/pdfjs/

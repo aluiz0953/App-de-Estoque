@@ -86,6 +86,8 @@ export type Req = {
   anonymous?: boolean;
   /** Token desta chamada, no lugar do da sessão atual. */
   token?: string;
+  /** Prazo desta chamada (envio de imagem demora mais que o padrão). */
+  timeoutMs?: number;
 };
 
 export type Api = ReturnType<typeof createClient>;
@@ -118,7 +120,12 @@ export function createClient(o: Options) {
     const token = r.anonymous ? null : (r.token ?? o.getToken());
     if (token) headers.Authorization = "Bearer " + token;
     if (key) headers["Idempotency-Key"] = key;
-    if (r.body !== undefined) headers["Content-Type"] = "application/json";
+    // Blob vai como está (páginas de revista); o resto, como JSON.
+    const file = typeof Blob !== "undefined" && r.body instanceof Blob;
+    if (r.body !== undefined)
+      headers["Content-Type"] = file
+        ? (r.body as Blob).type
+        : "application/json";
     const ctl =
       typeof AbortController !== "undefined"
         ? new AbortController()
@@ -130,14 +137,14 @@ export function createClient(o: Options) {
         fired = true;
         ctl?.abort();
         rej(new ApiError("timeout", 0, fallback.timeout));
-      }, timeout);
+      }, r.timeoutMs ?? timeout);
     });
     try {
       const res = await Promise.race([
         doFetch(url, {
           method,
           headers,
-          body: r.body === undefined ? undefined : JSON.stringify(r.body),
+          body: r.body === undefined || file ? r.body : JSON.stringify(r.body),
           signal: ctl?.signal,
         }),
         timedOut,

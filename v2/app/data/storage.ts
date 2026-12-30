@@ -143,6 +143,7 @@ export async function hydrate(db: Database, seed: () => Promise<Data>) {
   // Only replace the old demo set. Keep local uploads and subsequent deletions.
   const legacy = data.catalogs.filter(
     (r) =>
+      !r.remota &&
       r.id >= 1 && r.id <= 4 && r.totalPaginas === [0, 48, 32, 24, 56][r.id],
   );
   if (legacy.length) {
