@@ -254,7 +254,7 @@ function Client({
     }
   }
   return (
-    <View style={{ width: "100%", maxWidth: s.form, gap: s.md }}>
+    <View style={{ width: "100%", gap: s.md }}>
       <T v="heading">Dados do cliente</T>
       {!editable ? (
         <>
