@@ -36,6 +36,7 @@ export type Order = {
   items: Line[];
   status: "Pendente" | "Confirmado" | "Enviado" | "Entregue" | "Cancelado";
   sid?: number; // id no servidor (o id local é o instante da criação)
+  ref?: number; // id local antigo, depois que o do servidor o substitui
 };
 export function day(offset = 0, base = new Date()) {
   const d = new Date(base);

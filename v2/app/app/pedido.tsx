@@ -22,6 +22,7 @@ import {
   type OrderDetails,
 } from "@/data/orders";
 import { DEMO } from "@/data/config";
+import { findOrder } from "@/data/sync";
 import { examples } from "@/data/fixtures";
 import { movementId, available } from "@/data/inventory";
 import { Screen, Lines, Note, useSave } from "@/theme/flows";
@@ -42,7 +43,7 @@ export default function Order() {
     [store.products],
   );
   const list = exemplo ? exampleOrders : store.orders;
-  const o = id ? list.find((o) => o.id === Number(id)) : list[0];
+  const o = id ? findOrder(list, Number(id)) : list[0];
   const server = useServerOrder(exemplo ? undefined : o?.sid, o?.status);
   // Enviado e entregue só o servidor muda; antes disso vale o aparelho (pode haver confirmação na fila).
   const remote = server.info && statusIn(server.info.status);
@@ -117,7 +118,7 @@ export default function Order() {
               <Note>Estoque atualizado na confirmação.</Note>
               <InlineList
                 items={(exemplo ? exampleMovements : store.movements).filter(
-                  (m) => m.orderId === o.id,
+                  (m) => !!m.orderId && [o.id, o.ref].includes(m.orderId),
                 )}
                 id={movementId}
               >

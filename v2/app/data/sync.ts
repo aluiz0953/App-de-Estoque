@@ -576,6 +576,9 @@ export function mapOrder(o: any): Order {
   };
 }
 
+export const findOrder = (orders: Order[], id: number) =>
+  orders.find((o) => o.id === id || o.ref === id);
+
 /** Reconcilia por SKU (servidor manda). Devolve null se nada mudou. Só use com a fila de pendentes vazia. */
 export function applyPull(
   store: Store,
@@ -604,7 +607,15 @@ export function applyPull(
   let orders = store.orders;
   if (pulled.orders) {
     const local = store.orders.filter((o) => !o.sid); // ainda não enviados / recusados
-    const next = [...local, ...pulled.orders.map(mapOrder)];
+    // o pedido criado aqui troca o id local pelo do servidor: guarda o antigo para quem ainda aponta para ele
+    const refs = new Map(store.orders.map((o) => [o.sid, o.ref ?? o.id]));
+    const next = [
+      ...local,
+      ...pulled.orders.map(mapOrder).map((o) => {
+        const ref = refs.get(o.id);
+        return ref && ref !== o.id ? { ...o, ref } : o;
+      }),
+    ];
     if (JSON.stringify(next) !== JSON.stringify(store.orders)) {
       orders = next;
       reset.push("orders");

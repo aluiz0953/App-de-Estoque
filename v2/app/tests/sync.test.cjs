@@ -944,3 +944,13 @@ test("mudar só o preço não manda o estoque mínimo (não desfaz o que outro a
   await S.push(api, store);
   assert.deepEqual(calls[0].body, { precoVendaCentavos: 1000 });
 });
+
+test("pedido que ganhou número do servidor continua achável pelo id local", () => {
+  const local = { id: 1700000000000, sid: 7, customer: "Ana", status: "Pendente", items: [] };
+  const server = { id: 7, cliente: { nome: "Ana" }, status: "PENDENTE", itens: [] };
+  const pulled = { products: [], lots: {}, orders: [server], movements: null };
+  const first = S.applyPull(store([], undefined, [local]), pulled).store;
+  assert.equal(S.findOrder(first.orders, 1700000000000).id, 7);
+  const again = S.applyPull(first, pulled);
+  assert.equal(S.findOrder((again?.store ?? first).orders, 1700000000000).id, 7);
+});
