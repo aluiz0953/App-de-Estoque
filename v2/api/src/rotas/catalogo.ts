@@ -101,6 +101,20 @@ produtos.post("/", exigir(...GESTAO), async (c) => {
   }
 });
 
+/** Liga o aviso de estoque baixo de uma vez: só quem tem lote e ainda está sem mínimo. */
+produtos.put("/estoque-minimo", exigir(...GESTAO), async (c) => {
+  const { dados: b } = await lerCorpo(c);
+  const minimo = inteiro(b.estoqueMinimo, "estoqueMinimo", 1, 999999);
+  const r = await c.env.DB
+    .prepare(
+      `UPDATE produtos SET estoque_minimo = ?, updated_at = ?
+       WHERE is_active = 1 AND estoque_minimo = 0 AND id IN (SELECT produto_id FROM lotes)`,
+    )
+    .bind(minimo, agoraIso())
+    .run();
+  return c.json({ alterados: r.meta.changes });
+});
+
 produtos.put("/:id/archive", exigir(...GESTAO), (c) => ativar(c, 0));
 produtos.put("/:id/restore", exigir(...GESTAO), (c) => ativar(c, 1));
 async function ativar(c: Parameters<typeof id>[0], v: 0 | 1) {

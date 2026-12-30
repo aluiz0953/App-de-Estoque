@@ -70,7 +70,7 @@ Segredos locais ficam em `.dev.vars` (ignorado pelo git). Nunca coloque credenci
 
 Nesta ordem, porque o Worker novo grava na coluna `detalhe` e o app novo usa as rotas novas:
 
-1. `npx wrangler d1 migrations apply estoque --remote` (0003 é aditiva: o Worker anterior continua funcionando com ela).
+1. `npx wrangler d1 migrations apply estoque --remote` (0003 e 0004 são aditivas: o Worker anterior continua funcionando com elas).
 2. `npm run deploy`: gera o app web (precisa de `npm ci` em `../app`) e publica o Worker com ele. `wrangler deploy` sozinho para com erro se o app web não foi gerado, mas publica um `dist` antigo se houver. Não deixe `EXPO_PUBLIC_API_URL` nem `EXPO_PUBLIC_DEMO` definidos nesse terminal.
 3. Só então publicar o app Android. O app 2.1.0 continua funcionando com o servidor novo.
 
