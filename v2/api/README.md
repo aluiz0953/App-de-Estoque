@@ -54,7 +54,7 @@ Cobertura: saída FIFO/FEFO multilote e 409 sem gravar nada, corrida de duas sa�
 | `AMBIENTE` | `vars` | `local` só em desenvolvimento |
 | `CORS_ORIGENS` | `vars` | origens do app web, separadas por vírgula (padrão `http://localhost:8081,http://127.0.0.1:8081`); só o que estiver na lista recebe CORS. Só é preciso para um app web servido de outra origem |
 | `DB` | binding | D1 (dados e páginas das revistas) |
-| `RL_GERAL`, `RL_LOGIN` | bindings (opcionais) | Rate Limiting: 300/min geral e 10/min no login por IP. Declare em `wrangler.jsonc` (`ratelimits`) ao publicar |
+| `RL_GERAL`, `RL_LOGIN` | `ratelimits` | por IP: 300/min geral; 10/min para entrar e 10/min para criar conta |
 
 Segredos locais ficam em `.dev.vars` (ignorado pelo git). Nunca coloque credenciais reais no repositório.
 

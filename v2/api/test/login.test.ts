@@ -49,6 +49,17 @@ describe("login", () => {
     expect(r.status).toBe(403);
   });
 
+  it("criar conta em sequência do mesmo endereço é barrado, sem gastar o limite de entrar", async () => {
+    const ip = novoIp();
+    const criar = (i: number) =>
+      req(null, "POST", "/auth/register", { username: `r${i}`, email: `r${i}@exemplo.test`, fullName: "R", password: "uma-senha-longa" }, { "CF-Connecting-IP": ip });
+    const status: number[] = [];
+    for (let i = 0; i < 11; i++) status.push((await criar(i)).status);
+    expect(status).toEqual([...Array(10).fill(201), 429]);
+    expect(await contar("usuarios")).toBe(10);
+    expect((await login("ninguem", "qualquer", ip)).status).toBe(401);
+  });
+
   it("login do app devolve token Bearer e logout o invalida", async () => {
     const u = await criarUsuario("MANAGER");
     const r = await login(u.username, SENHA, novoIp(), { "X-Client": "app" });
