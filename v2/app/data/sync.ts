@@ -4,8 +4,8 @@
 //   pull(): baixa catálogo, lotes, pedidos e movimentações → Pulled
 //   applyPull(): reconcilia por SKU (o servidor manda) sem perder o que ainda está na fila
 import { ApiError, type Api } from "./api.ts";
-import type { Lot, Movement, Order, Product } from "./fixtures.ts";
-import type { Event, Store } from "./inventory.ts";
+import type { Movement, Order, Product, Receipt, Role } from "./fixtures.ts";
+import { change, NO_EXPIRY, type Event, type Store } from "./inventory.ts";
 import type { Table } from "./storage.ts";
 
 export const MAX_BATCH = 20; // limite de /api/sync/mutacoes
@@ -16,6 +16,12 @@ export const eventKey = (e: Event) =>
   `${e.at}-${e.action.type}-${e.sku}`.slice(0, 80);
 export const pendingOf = (queue: Event[]) => queue.filter((e) => !e.attention);
 export const attentionOf = (queue: Event[]) => queue.filter((e) => e.attention);
+export const receiptOf = ({ action: a, sku }: Event): Receipt[] =>
+  a.type === "romaneio"
+    ? a.items
+    : a.type === "entrada"
+      ? [{ sku, lot: a.lot }]
+      : [];
 
 // ---------------------------------------------------------------- mapeamentos
 export const reasonOut: Record<string, string> = {
@@ -71,6 +77,8 @@ const humanErr = (e: ApiError) =>
 export type Outcome = {
   done: string[];
   attention: Record<string, string>;
+  /** entrada recusada só em parte: posições das linhas que o servidor recusou */
+  refused: Record<string, number[]>;
   /** id local do pedido (instante) → id no servidor */
   orders: Record<number, number>;
   /** sku → id no servidor, descobertos durante o envio */
@@ -84,13 +92,18 @@ type Mutation = {
   tipo: "ENTRADA" | "SAIDA";
   payload: Record<string, unknown>;
   ocorridoEm: string;
-  owner: string;
 };
 const isStock = (e: Event) =>
   ["romaneio", "entrada", "retirar"].includes(e.action.type);
 
 export async function push(api: Api, store: Store): Promise<Outcome> {
-  const out: Outcome = { done: [], attention: {}, orders: {}, sids: {} };
+  const out: Outcome = {
+    done: [],
+    attention: {},
+    refused: {},
+    orders: {},
+    sids: {},
+  };
   const sidOf = new Map<string, number>();
   for (const p of store.products) if (p.sid) sidOf.set(p.sku, p.sid);
   const orderSid = new Map<number, number>();
@@ -129,21 +142,24 @@ export async function push(api: Api, store: Store): Promise<Outcome> {
     clients.set(k, id);
     return id;
   }
-  /** Decide o destino do erro: parar e tentar depois, ou marcar "atenção" sem perder o dado. */
-  function fail(keys: string[], e: unknown) {
-    if (e instanceof Skip) for (const k of keys) out.attention[k] = e.message;
-    else if (!(e instanceof ApiError))
+  /** Decide o destino do erro: parar e tentar depois, ou devolver o motivo da recusa. */
+  function refusal(e: unknown) {
+    if (e instanceof Skip) return e.message;
+    if (!(e instanceof ApiError))
       out.stop = "retry"; // erro inesperado: nunca descarta
     else if (e.kind === "unauthorized") out.stop = "unauthorized";
     else if (e.transient)
       out.stop =
         e.kind === "network" || e.kind === "timeout" ? "offline" : "retry";
     else
-      for (const k of keys)
-        out.attention[k] =
-          e.kind === "forbidden"
-            ? "Seu perfil não permite esta ação."
-            : humanErr(e);
+      return e.kind === "forbidden"
+        ? "Seu perfil não permite esta ação."
+        : humanErr(e);
+  }
+  /** Recusado: marca "atenção" sem perder o dado. */
+  function fail(key: string, e: unknown) {
+    const text = refusal(e);
+    if (text) out.attention[key] = text;
   }
 
   async function stock(run: Event[]) {
@@ -156,9 +172,7 @@ export async function push(api: Api, store: Store): Promise<Outcome> {
         const rows: any[] =
           a.type === "retirar"
             ? [{ sku: e.sku, qty: a.qty, reason: a.reason }]
-            : a.type === "romaneio"
-              ? a.items
-              : [{ sku: e.sku, lot: (a as { lot: Lot }).lot }];
+            : receiptOf(e);
         const ms: Mutation[] = [];
         for (let i = 0; i < rows.length; i++) {
           const r = rows[i];
@@ -167,13 +181,16 @@ export async function push(api: Api, store: Store): Promise<Outcome> {
             id: `${key}#${i}`,
             tipo: a.type === "retirar" ? "SAIDA" : "ENTRADA",
             ocorridoEm: new Date(e.at).toISOString(),
-            owner: key,
             payload:
               a.type === "retirar"
                 ? {
                     produtoId,
                     quantidade: r.qty,
                     motivo: reasonOut[r.reason] ?? "OUTRO",
+                    // o servidor só tem "OUTRO" para estes: o nome escolhido vai junto
+                    ...(reasonOut[r.reason] === "OUTRO" && {
+                      detalhe: r.reason,
+                    }),
                   }
                 : {
                     produtoId,
@@ -188,24 +205,41 @@ export async function push(api: Api, store: Store): Promise<Outcome> {
         mine.set(key, ms);
         mutations.push(...ms);
       } catch (err) {
-        fail([key], err);
+        fail(key, err);
         if (out.stop) return;
       }
     }
     const result = new Map<string, any>();
-    for (let i = 0; i < mutations.length && !out.stop; i += MAX_BATCH) {
-      const chunk = mutations.slice(i, i + MAX_BATCH);
+    async function send(chunk: Mutation[]) {
       try {
         const res = await api.post<{ resultados: any[] }>(
           "/api/sync/mutacoes",
-          { mutacoes: chunk.map(({ owner: _o, ...m }) => m) },
+          { mutacoes: chunk },
           // a própria chamada é idempotente por mutação; o lote não precisa de chave
         );
         for (const r of res.resultados) result.set(r.id, r);
       } catch (err) {
-        fail([...new Set(chunk.map((m) => m.owner))], err);
+        const mensagem = refusal(err);
+        if (mensagem)
+          for (const m of chunk)
+            result.set(m.id, { estado: "CONFLITO", mensagem });
+        return;
       }
+      // A 2.1.0 pode ter enviado esta retirada sem `detalhe` e perdido a resposta: repete o corpo que ela mandou.
+      const old = chunk.filter(
+        (m) =>
+          m.payload.detalhe &&
+          result.get(m.id)?.codigo === "IDEMPOTENCY_KEY_REUTILIZADA",
+      );
+      if (!old.length) return;
+      for (const m of old) {
+        delete m.payload.detalhe;
+        result.delete(m.id);
+      }
+      await send(old);
     }
+    for (let i = 0; i < mutations.length && !out.stop; i += MAX_BATCH)
+      await send(mutations.slice(i, i + MAX_BATCH));
     for (const e of run) {
       const key = eventKey(e);
       const ms = mine.get(key);
@@ -216,9 +250,15 @@ export async function push(api: Api, store: Store): Promise<Outcome> {
         out.stop ??= "retry";
         break;
       }
-      const bad = rs.find((r) => r.estado === "CONFLITO");
-      if (bad) out.attention[key] = human(bad.codigo, bad.mensagem);
-      else out.done.push(key);
+      const bad = rs.flatMap((r, i) => (r.estado === "CONFLITO" ? [i] : []));
+      if (!bad.length) {
+        out.done.push(key);
+        continue;
+      }
+      out.attention[key] = [
+        ...new Set(bad.map((i) => human(rs[i].codigo, rs[i].mensagem))),
+      ].join(" ");
+      if (bad.length < rs.length) out.refused[key] = bad;
     }
   }
 
@@ -282,7 +322,7 @@ export async function push(api: Api, store: Store): Promise<Outcome> {
       }
       out.done.push(key);
     } catch (err) {
-      fail([key], err);
+      fail(key, err);
     }
   }
 
@@ -320,9 +360,15 @@ export function applyOutcome(store: Store, o: Outcome): Store {
   const queue = store.queue.flatMap((e) => {
     const k = eventKey(e);
     if (o.done.includes(k)) return [];
-    if (o.attention[k] && e.attention !== o.attention[k])
-      return [{ ...e, attention: o.attention[k] }];
-    return [e];
+    if (!o.attention[k] || e.attention) return [e];
+    // as linhas aceitas já estão no estoque: lançá-las de novo duplicaria
+    const lines = o.refused[k],
+      { action: a } = e;
+    const action =
+      lines && a.type === "romaneio"
+        ? { ...a, items: lines.map((i) => a.items[i]) }
+        : a;
+    return [{ ...e, action, attention: o.attention[k] }];
   });
   const hasOrders = Object.keys(o.orders).length > 0;
   const hasSids = Object.keys(o.sids).length > 0;
@@ -342,11 +388,63 @@ export function applyOutcome(store: Store, o: Outcome): Store {
   };
 }
 
-/** Descarta da fila o que o servidor recusou (ação explícita de quem usa o app). */
-export const discardAttention = (store: Store): Store => ({
-  ...store,
-  queue: pendingOf(store.queue),
-});
+/** Movimento que o aparelho registrou na hora por este lançamento (só das linhas que ainda estão nele). */
+const ownMovement = (m: Movement, { at, action: a }: Event) =>
+  !isServerMovement(m) &&
+  m.at === at &&
+  (a.type !== "romaneio" ||
+    a.items.some((i) => i.sku === m.sku && m.lots.includes(i.lot.code)));
+
+/** Tabelas que discardAttention/correct encolhem: grave com este `reset`. */
+export const REWRITTEN: Table[] = ["orders", "movements"];
+/** Descarta da fila um recusado, ou todos (ação explícita de quem usa o app). O saldo certo vem do próximo pull. */
+export function discardAttention(store: Store, key?: string): Store {
+  const gone = attentionOf(store.queue).filter(
+    (e) => !key || eventKey(e) === key,
+  );
+  return {
+    ...store,
+    queue: store.queue.filter((e) => !gone.includes(e)),
+    movements: store.movements.filter(
+      (m) => !gone.some((e) => ownMovement(m, e)),
+    ),
+    orders: store.orders.filter(
+      (o) =>
+        o.sid ||
+        !gone.some(
+          (e) => ["novo", "pedido"].includes(e.action.type) && e.at === o.id,
+        ),
+    ),
+  };
+}
+/** Troca o recusado pelo corrigido de uma vez: se o novo não passa, o recusado continua na fila. */
+export function correct(store: Store, key: string, event: Event, role: Role) {
+  if (!attentionOf(store.queue).some((e) => eventKey(e) === key))
+    throw Error("Este lançamento já foi corrigido ou descartado.");
+  return change(discardAttention(store, key), event, role);
+}
+/** Tela que corrige este lançamento, já preenchida. undefined = não há o que corrigir, só descartar. */
+export function correction(e: Event) {
+  const { action: a, sku } = e,
+    corrigir = eventKey(e);
+  switch (a.type) {
+    case "retirar":
+      return {
+        pathname: "/retirar",
+        params: {
+          corrigir,
+          sku,
+          motivo: a.reason,
+          quantidade: String(a.qty),
+        },
+      } as const;
+    case "romaneio":
+    case "entrada":
+      return { pathname: "/entrada", params: { corrigir } } as const;
+    case "novo":
+      return { pathname: "/novo-pedido", params: { corrigir } } as const;
+  }
+}
 
 // ---------------------------------------------------------------- pull
 export type Pulled = {
@@ -356,14 +454,6 @@ export type Pulled = {
   movements: any[] | null;
 };
 
-async function pool<T>(items: T[], size: number, fn: (x: T) => Promise<void>) {
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(size, items.length) }, async () => {
-      while (next < items.length) await fn(items[next++]);
-    }),
-  );
-}
 const optional = async <T>(f: () => Promise<T>): Promise<T | null> => {
   try {
     return await f();
@@ -377,17 +467,12 @@ export async function pull(
   api: Api,
   known: Set<string> = new Set(),
 ): Promise<Pulled> {
-  const products = await api.get<any[]>("/api/produtos", {
-    incluirInativos: true,
-  });
+  const [products, stock] = await Promise.all([
+    api.get<any[]>("/api/produtos", { incluirInativos: true }),
+    api.get<any[]>("/api/estoque/lotes"),
+  ]);
   const lots: Record<number, any[]> = {};
-  await pool(
-    products.filter((p) => p.quantidadeTotal > 0),
-    5,
-    async (p) => {
-      lots[p.id] = await api.get<any[]>("/api/estoque/lotes/" + p.id);
-    },
-  );
+  for (const l of stock) (lots[l.produtoId] ??= []).push(l);
   const orders = await optional(async () => {
     const all: any[] = [];
     for (let page = 0; page < 5; page++) {
@@ -449,7 +534,7 @@ export function mapProduct(sp: any, lots: any[] = [], ex?: Product): Product {
     shape: ex?.shape ?? shapeOf(sp.sku),
     lots: lots.map((l) => ({
       code: l.numeroLote,
-      expiry: l.dataValidade,
+      expiry: l.dataValidade ?? NO_EXPIRY,
       qty: l.quantidade,
       cost: (l.precoCustoLoteCentavos ?? 0) / 100,
     })),
@@ -469,7 +554,7 @@ export function mapMovement(m: any): Movement {
     id: "s" + m.id,
     sku: m.produto.sku,
     qty,
-    reason: reasonIn[m.motivo] ?? m.motivo,
+    reason: m.detalhe || (reasonIn[m.motivo] ?? m.motivo),
     at: Date.parse(m.ocorridoEm ?? m.dataMovimentacao),
     by: m.usuario?.fullName || m.usuario?.username || "Servidor",
     lots: [],
@@ -525,14 +610,14 @@ export function applyPull(
   }
   let movements = store.movements;
   if (pulled.movements) {
-    const marks = new Set(store.queue.map((e) => e.at)); // movimentos otimistas de eventos ainda na fila
     const fresh = pulled.movements.map(mapMovement);
     const ids = new Set(fresh.map((m) => m.id));
     const older = store.movements.filter(
       (m) => isServerMovement(m) && !ids.has(m.id),
     );
-    const local = store.movements.filter(
-      (m) => !isServerMovement(m) && marks.has(m.at),
+    // movimentos otimistas de eventos ainda na fila
+    const local = store.movements.filter((m) =>
+      store.queue.some((e) => ownMovement(m, e)),
     );
     const next = [
       ...local,

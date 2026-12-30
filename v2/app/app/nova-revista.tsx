@@ -13,6 +13,7 @@ import FileText from "lucide-react-native/icons/file-text";
 import { brands } from "@/data/fixtures";
 import { criar, enviar, finalizar } from "@/data/revistas";
 import { useNetwork, useSession } from "@/data/context";
+import { DEMO } from "@/data/config";
 import { Choice, Note, Screen } from "@/theme/flows";
 import { count } from "@/theme/catalog";
 import { Button, Input, T, State, ui, s, useColors } from "@/theme/ui";
@@ -27,10 +28,12 @@ export default function NewMagazine() {
     [pdf, setPdf] = useState<{ name: string; pages: number }>(),
     [error, fail] = useState(""),
     [reading, read] = useState(false);
+  // O andamento só existe na demonstração: o app de verdade não processa as páginas.
   const [progress, setProgress] = useState<number | null>(
-    estado === "processando" ? 12 : null,
+    DEMO && estado === "processando" ? 12 : null,
   );
   const active = useRef(true),
+    saving = useRef(false),
     allowed = useRef(false);
   allowed.current = canEdit && !offline;
   useEffect(() => {
@@ -67,7 +70,8 @@ export default function NewMagazine() {
     }
   }
   async function submit() {
-    if (!pdf || progress !== null) return;
+    if (!pdf || saving.current) return;
+    saving.current = true;
     fail("");
     try {
       let item = criar(
@@ -78,23 +82,26 @@ export default function NewMagazine() {
         },
         role,
       );
-      setProgress(0);
+      if (DEMO) setProgress(0);
       for (let n = 0; n <= pdf.pages; n++) {
-        await new Promise((resolve) =>
-          setTimeout(resolve, Math.max(20, 1200 / pdf.pages)),
-        );
+        if (DEMO)
+          await new Promise((resolve) =>
+            setTimeout(resolve, Math.max(20, 1200 / pdf.pages)),
+          );
         if (!active.current) return;
         if (!allowed.current) throw Error();
         item = enviar(item, n, role);
-        setProgress(n);
+        if (DEMO) setProgress(n);
       }
       await manage(finalizar(item, role));
       if (active.current) router.replace("/revistas");
     } catch {
       setProgress(null);
       fail(
-        "Não foi possível salvar a revista. Confira a conexão e tente novamente.",
+        "Não foi possível salvar a revista. Confira a conexão e tente de novo.",
       );
+    } finally {
+      saving.current = false;
     }
   }
   const total = pdf?.pages ?? 48;
@@ -126,7 +133,7 @@ export default function NewMagazine() {
             body="Conecte-se para adicionar uma revista."
           />
         ) : progress !== null ? (
-          <View style={ui.section} accessibilityLiveRegion="polite">
+          <View style={ui.section}>
             <T v="heading">{title || "Ciclo 12"}</T>
             <T>
               Processando · {progress} de {total} páginas
@@ -134,7 +141,10 @@ export default function NewMagazine() {
             <View
               style={{ height: s.sm, backgroundColor: c.border }}
               accessibilityRole="progressbar"
-              accessibilityValue={{ min: 0, max: total, now: progress }}
+              aria-label="Páginas processadas"
+              aria-valuemin={0}
+              aria-valuemax={total}
+              aria-valuenow={progress}
             >
               <Animated.View
                 style={[
@@ -184,8 +194,9 @@ export default function NewMagazine() {
                 onPress={pick}
               />
               <Note>
-                Até 200 páginas. A demonstração lê a quantidade de páginas e usa
-                imagens de exemplo. O PDF fica no aparelho.
+                {DEMO
+                  ? "Até 200 páginas. A demonstração lê a quantidade de páginas e usa imagens de exemplo. O PDF fica no aparelho."
+                  : "Até 200 páginas. Por enquanto, o app guarda só o título e a quantidade de páginas, e só neste aparelho. As imagens das páginas não aparecem."}
               </Note>
             </View>
             <Note error>{error}</Note>

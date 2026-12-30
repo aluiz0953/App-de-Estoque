@@ -139,7 +139,7 @@ const Island = memo(function Island({
           {state.routes.map((route, i) => {
             const [, label, Icon] = tabs.find(([name]) => name === route.name)!;
             const selected = i === state.index,
-              color = selected ? c.accent : c.muted;
+              color = selected ? c.accent : c.secondary; // muted fica em 4,31:1 no fundo do mouse
             return (
               <Pressable
                 key={route.key}

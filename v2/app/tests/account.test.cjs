@@ -3,6 +3,59 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createClient } = require("../data/api.ts");
 const A = require("../data/account.ts");
+// Outra pessoa entrando num aparelho com lançamentos na fila.
+const entrada = (id = 2) => {
+  const calls = [];
+  const api = createClient({
+    baseUrl: "http://x",
+    getToken: () => null, // na tela de login não há sessão aberta
+    fetch: async (url, init) => {
+      calls.push([new URL(url).pathname, init.headers.Authorization]);
+      return {
+        status: 200,
+        headers: { get: () => null },
+        text: async () => JSON.stringify({ id, token: "novo", user: "bia" }),
+      };
+    },
+  });
+  return { api, calls };
+};
+test("outra pessoa não entra por cima da fila: encerra a sessão aberta e avisa quantos e de quem", async () => {
+  const { api, calls } = entrada();
+  await assert.rejects(
+    A.openSession(api, ["bia", "x", true], {
+      owner: "1",
+      ownerName: "Ana Lima",
+      waiting: 3,
+    }),
+    (e) =>
+      e instanceof A.QueueHeld && e.waiting === 3 && /3 .*Ana Lima/.test(e.message),
+  );
+  assert.deepEqual(calls, [
+    ["/api/auth/login", undefined],
+    ["/api/auth/logout", "Bearer novo"],
+  ]);
+});
+test("quem usava o aparelho entra e envia; com a fila vazia ou descarte escolhido, a troca acontece", async () => {
+  const open = (device, id) =>
+    A.openSession(entrada(id).api, ["bia", "x", true], device);
+  assert.equal((await open({ owner: "2", waiting: 3 })).reset, false); // a própria dona
+  assert.equal((await open({ owner: null, waiting: 0 })).reset, false); // primeiro acesso
+  assert.equal((await open({ owner: "1", waiting: 0 })).reset, true);
+  const r = await open({ owner: "1", waiting: 3, discard: true });
+  assert.equal(r.reset, true);
+  assert.equal(r.session.token, "novo");
+});
+test("aviso da fila sem o nome (instalação antiga) e no singular", () => {
+  assert.equal(
+    new A.QueueHeld(1).message,
+    "Há 1 lançamento de outra conta guardado neste aparelho, ainda fora do servidor.",
+  );
+  assert.equal(
+    new A.QueueHeld(2, "Ana").message,
+    "Há 2 lançamentos de Ana guardados neste aparelho, ainda fora do servidor.",
+  );
+});
 const client = (status, body) => {
   const calls = [];
   const fetch = async (url, init) => {

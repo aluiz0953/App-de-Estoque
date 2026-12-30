@@ -13,7 +13,7 @@ import {
 } from "./fixtures";
 import { change, type Action, type Store } from "./inventory";
 import { Opening, Presence, Toast, motion, State, ui } from "@/theme/ui";
-import { AppState, Platform } from "react-native";
+import { AppState, Platform, StyleSheet, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { revistas, excluir, type Revista } from "./revistas";
 const products: Product[] = [];
@@ -33,13 +33,16 @@ import {
 import { DEMO } from "./config";
 import { api, setToken, onUnauthorized } from "./server";
 import { ApiError } from "./api";
+import { openSession } from "./account";
 import { readToken, saveToken, clearToken } from "./token";
 import {
   push,
   pull,
   applyOutcome,
   applyPull,
+  correct,
   discardAttention,
+  REWRITTEN,
   pendingOf,
   eventKey,
   isServerMovement,
@@ -109,8 +112,13 @@ function useStore(stressMode: boolean) {
   // Sessão do servidor: token no cofre do aparelho + perfil guardado ao entrar. Expirada = volta ao login.
   async function restore(): Promise<Remote | null> {
     try {
-      const [raw, token] = await Promise.all([Storage.getItem("sessao-srv"), readToken()]);
+      const [raw, token] = await Promise.all([
+        Storage.getItem("sessao-srv"),
+        readToken(),
+      ]);
       const s: Remote | null = raw ? JSON.parse(raw) : null;
+      // até a 2.1.0 o nome de quem usa o aparelho só ficava na sessão
+      if (s) await Storage.setItem("dono-srv-nome", s.fullName || s.user);
       if (!s || !token || !(Date.parse(s.expiresAt) > Date.now())) return null;
       setToken(token);
       return s;
@@ -218,10 +226,21 @@ function useStore(stressMode: boolean) {
   }, [store, offline, ready]);
   const current = useRef(store);
 
-  async function commit(sku: string, action: Action, feedback: string) {
+  // `corrects`: chave do lançamento recusado que este substitui, na mesma gravação.
+  async function commit(
+    sku: string,
+    action: Action,
+    feedback: string,
+    corrects?: string,
+  ) {
     const at = Date.now();
-    await save((cur) =>
-      change(cur, { sku, action, at, by: account || "Ana" }, role),
+    const event = { sku, action, at, by: account || "Ana" };
+    await save(
+      (cur) =>
+        corrects
+          ? correct(cur, corrects, event, role)
+          : change(cur, event, role),
+      corrects ? { reset: REWRITTEN } : {},
     );
     toast(feedback);
     const confirmed = ["entrada", "romaneio", "retirar", "confirmar"].includes(
@@ -262,7 +281,8 @@ function useStore(stressMode: boolean) {
         let pushed = false;
         if (pendingOf(current.current.queue).length) {
           const out = await push(api, current.current);
-          pushed = out.done.length > 0;
+          // recusa também baixa: o saldo local ainda conta o que o servidor não aceitou
+          pushed = out.done.length > 0 || Object.keys(out.attention).length > 0;
           await save((cur) => applyOutcome(cur, out), { by: "sync" });
           if (out.stop === "unauthorized") return;
           if (out.stop) {
@@ -286,16 +306,18 @@ function useStore(stressMode: boolean) {
           );
           const data = await pull(api, known);
           const opts: { by: "sync"; reset?: Table[] } = { by: "sync" };
+          let fresh = true;
           await save((cur) => {
             if (sig(cur) !== before) {
-              again.current = true; // lançaram algo durante o download: refaz
+              again.current = true; // a fila mudou durante o download: refaz
+              fresh = false;
               return null;
             }
             const r = applyPull(cur, data);
             opts.reset = r?.reset;
             return r?.store ?? null;
           }, opts);
-          lastPull.current = Date.now();
+          lastPull.current = fresh ? Date.now() : 0;
         }
       } catch (e) {
         // 403 na leitura (auditoria): sem dados do servidor, mas não é falha de rede
@@ -350,11 +372,24 @@ function useStore(stressMode: boolean) {
     onUnauthorized(expire);
     return () => onUnauthorized(undefined);
   }, []);
-  // Entrar no servidor. Outro usuário no mesmo aparelho começa do zero (nada da conta anterior fica).
-  async function signIn(username: string, password: string, remember: boolean) {
-    const r = await api.login(username.trim(), password, remember);
-    const owner = await Storage.getItem("dono-srv");
-    if (owner && owner !== String(r.id)) {
+  // Entrar no servidor. Outro usuário no mesmo aparelho começa do zero (nada da conta anterior fica);
+  // com lançamentos na fila, só depois de escolher descartá-los (QueueHeld).
+  async function signIn(
+    username: string,
+    password: string,
+    remember: boolean,
+    discard = false,
+  ) {
+    const [owner, ownerName] = await Promise.all([
+      Storage.getItem("dono-srv"),
+      Storage.getItem("dono-srv-nome"),
+    ]);
+    const { session: r, reset } = await openSession(
+      api,
+      [username.trim(), password, remember],
+      { owner, ownerName, waiting: current.current.queue.length, discard },
+    );
+    if (reset) {
       const { products } = await import("./seed");
       const fresh = migrate(null, null, products);
       await reseed(database.current!, fresh);
@@ -381,6 +416,7 @@ function useStore(stressMode: boolean) {
       await Storage.removeItem("sessao-srv");
     }
     await Storage.setItem("dono-srv", String(r.id));
+    await Storage.setItem("dono-srv-nome", r.fullName || r.user);
     setRemote(s);
     user(r.user);
   }
@@ -411,10 +447,17 @@ function useStore(stressMode: boolean) {
     user("");
     return true;
   }
-  async function discard() {
-    await save((cur) => discardAttention(cur));
+  /** Baixa o estado do servidor agora, sem esperar o intervalo. false = não deu. */
+  async function refresh() {
+    lastPull.current = 0;
+    await sync_.current(true);
+    return lastPull.current > 0;
+  }
+  /** Sem chave: todos os recusados. */
+  async function discard(key?: string) {
+    await save((cur) => discardAttention(cur, key), { reset: REWRITTEN });
     // o que foi descartado já não existe no servidor: baixa o estado verdadeiro
-    void sync_.current(true);
+    void refresh();
   }
   const pending = useRef(Promise.resolve());
   function updateCatalogs(change: (list: Revista[]) => Revista[]) {
@@ -465,6 +508,7 @@ function useStore(stressMode: boolean) {
     logout: useMemo(() => logout, []),
     discard: useMemo(() => discard, []),
     retry: useMemo(() => () => sync_.current(true), []),
+    refresh: useMemo(() => refresh, []),
   };
 
   return {
@@ -500,7 +544,13 @@ const SessionContext = React.createContext<Session>(null!);
 const Network = React.createContext<
   Pick<
     Model,
-    "offline" | "manage" | "cachePage" | "syncState" | "discard" | "retry"
+    | "offline"
+    | "manage"
+    | "cachePage"
+    | "syncState"
+    | "discard"
+    | "retry"
+    | "refresh"
   >
 >(null!);
 const Commit = React.createContext<Model["commit"]>(null!);
@@ -570,6 +620,7 @@ function Local({
     syncState,
     discard,
     retry,
+    refresh,
     signIn,
     logout,
   } = data;
@@ -578,8 +629,8 @@ function Local({
     [account, login, role, canMove, canEdit, signIn, logout],
   );
   const network = useMemo(
-    () => ({ offline, manage, cachePage, syncState, discard, retry }),
-    [offline, manage, cachePage, syncState, discard, retry],
+    () => ({ offline, manage, cachePage, syncState, discard, retry, refresh }),
+    [offline, manage, cachePage, syncState, discard, retry, refresh],
   );
   return (
     <>
@@ -620,11 +671,19 @@ function Local({
           </Network.Provider>
         </SessionContext.Provider>
       )}
-      <Presence>
-        {data.message && (
-          <Toast message={data.message} success={data.success} />
-        )}
-      </Presence>
+      <View
+        collapsable={false}
+        pointerEvents="none"
+        role="status"
+        accessibilityLiveRegion="polite"
+        style={StyleSheet.absoluteFill}
+      >
+        <Presence>
+          {data.message && (
+            <Toast message={data.message} success={data.success} />
+          )}
+        </Presence>
+      </View>
     </>
   );
 }

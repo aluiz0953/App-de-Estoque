@@ -2,12 +2,14 @@ import { InlineList } from "@/theme/list";
 import { router, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 import { useProducts, useMovements } from "@/data/context";
+import { DEMO } from "@/data/config";
 import { day, examples } from "@/data/fixtures";
 import { date, movementId, money } from "@/data/inventory";
 import { Screen, Panel, Note, ProductName } from "@/theme/flows";
 import { Button, T, Row, State, ui, useColors } from "@/theme/ui";
 export default function Movement() {
-  const { id, indice, exemplo } = useLocalSearchParams(),
+  const { id, indice, exemplo: example } = useLocalSearchParams(),
+    exemplo = DEMO && example,
     store = { products: useProducts(), movements: useMovements() },
     list = exemplo
       ? examples(store.products).exampleMovements

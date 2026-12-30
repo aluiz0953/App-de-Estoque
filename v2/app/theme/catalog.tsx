@@ -3,9 +3,16 @@ import { Reveal, Skeleton } from "./Skeleton";
 import { Image } from "expo-image";
 import { Platform, StyleSheet } from "react-native";
 import { useNetwork } from "@/data/context";
+import { DEMO } from "@/data/config";
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { endereco, vizinhas, imagem, type Revista } from "@/data/revistas";
+import {
+  descricao,
+  endereco,
+  vizinhas,
+  imagem,
+  type Revista,
+} from "@/data/revistas";
 import { s, type, ui, useColors, T } from "./ui";
 
 export function pageRatio(item: Revista) {
@@ -56,8 +63,14 @@ function CatalogImage({
   }, [prefetch, page, totalPaginas, id, status, cachePage]);
   const failed =
     !uri || status === "error" || (offline && !item.salvas.includes(page));
+  const reason = offline ? "Precisa de conexão" : "Imagem indisponível";
   return (
     <View
+      accessible={failed}
+      accessibilityRole={failed ? "image" : undefined}
+      accessibilityLabel={
+        failed ? descricao(item, page) + ". " + reason : undefined
+      }
       style={[
         ui.center,
         {
@@ -72,7 +85,7 @@ function CatalogImage({
           v={page ? "strong" : "small"}
           style={{ textAlign: "center", padding: s.sm }}
         >
-          Precisa de conexão
+          {reason}
         </T>
       ) : (
         <>
@@ -83,9 +96,7 @@ function CatalogImage({
           )}
           <Image
             testID={imagem(id, page)}
-            accessibilityLabel={
-              item.titulo + ", " + (page ? "página " + page : "capa")
-            }
+            accessibilityLabel={descricao(item, page)}
             source={{ uri }}
             transition={reduced ? 0 : 130}
             recyclingKey={uri}
@@ -131,13 +142,14 @@ export function Paper({
         prefetch={prefetch}
       />
     );
+  // O app ainda não guarda as imagens das revistas adicionadas nele.
+  const note = DEMO ? "Exemplo" : "Sem imagem";
   return (
     <View
       testID={imagem(item.id, page)}
       accessible
-      accessibilityLabel={
-        item.titulo + ", exemplo, " + (page ? "página " + page : "capa")
-      }
+      accessibilityRole="image"
+      accessibilityLabel={descricao(item, page) + ". " + note}
       style={{
         width,
         aspectRatio: 3 / 4,
@@ -176,7 +188,7 @@ export function Paper({
         </Text>
         <View style={ui.between}>
           <T v={compact ? "small" : "strong"} color={c.secondary}>
-            Exemplo
+            {note}
           </T>
           {!!page && <T v={compact ? "label" : "metric"}>{page}</T>}
         </View>

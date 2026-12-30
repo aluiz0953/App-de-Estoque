@@ -1,6 +1,6 @@
 // Minha conta e Equipe. Puro: recebe o cliente do servidor, testável com fetch simulado.
 // Quem pode o quê é decidido no servidor; aqui só se evita mandar o que ele recusaria.
-import { ApiError, type Api } from "./api.ts";
+import { ApiError, type Api, type Login } from "./api.ts";
 import type { Role } from "./fixtures.ts";
 export const PASSWORD_MIN = 10; // SENHA_MIN em v2/api/src/rotas/auth.ts
 export const roleNames: Record<Role, string> = {
@@ -19,6 +19,40 @@ export type Person = {
   createdAt: string;
   lastLogin: string | null;
 };
+/** A fila deste aparelho é de outra conta: entrar apagaria lançamentos que o servidor ainda não tem. */
+export class QueueHeld extends Error {
+  waiting: number;
+  ownerName?: string | null;
+  constructor(waiting: number, ownerName?: string | null) {
+    super(
+      `Há ${waiting} ${waiting === 1 ? "lançamento" : "lançamentos"} de ${ownerName || "outra conta"} ` +
+        `${waiting === 1 ? "guardado" : "guardados"} neste aparelho, ainda fora do servidor.`,
+    );
+    this.waiting = waiting;
+    this.ownerName = ownerName;
+  }
+}
+/** Entra no servidor. `reset`: outra pessoa assumiu o aparelho; os dados locais precisam ser apagados. */
+export async function openSession(
+  api: Api,
+  credentials: Parameters<Api["login"]>,
+  device: {
+    owner: string | null;
+    ownerName?: string | null;
+    /** lançamentos na fila, pendentes ou recusados */
+    waiting: number;
+    /** a pessoa viu o aviso e escolheu apagar a fila */
+    discard?: boolean;
+  },
+): Promise<{ session: Login; reset: boolean }> {
+  const session = await api.login(...credentials);
+  const reset = !!device.owner && device.owner !== String(session.id);
+  if (reset && device.waiting && !device.discard) {
+    await api.logout(session.token);
+    throw new QueueHeld(device.waiting, device.ownerName);
+  }
+  return { session, reset };
+}
 /** "" quando a senha serve; senão, o que dizer à pessoa. */
 export function passwordProblem(next: string, again = next, current?: string) {
   if (next.length < PASSWORD_MIN)

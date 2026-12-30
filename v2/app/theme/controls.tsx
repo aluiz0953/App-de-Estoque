@@ -21,6 +21,8 @@ import { DEMO } from "@/data/config";
 import { roleNames } from "@/data/account";
 
 import { type Product } from "@/data/fixtures";
+import type { Event } from "@/data/inventory";
+import { correction, eventKey } from "@/data/sync";
 import {
   T,
   Tap,
@@ -29,18 +31,36 @@ import {
   Button,
   Sheet,
   State,
+  Note,
   ui,
   s,
   r,
   useColors,
 } from "./ui";
+const plural = (n: number, one: string, many: string) =>
+  n === 1 ? "1 " + one : n + " " + many;
+const describe = (e: Event) =>
+  ({
+    romaneio: "Entrada de romaneio",
+    novo: "Novo pedido",
+    confirmar: "Confirmar pedido",
+    cancelar: "Cancelar pedido",
+    ...labels,
+  })[e.action.type] +
+  " · " +
+  ("items" in e.action
+    ? plural(e.action.items.length, "item", "itens")
+    : "SKU " + e.sku);
 export function Sync() {
   const { sync } = useLocalSearchParams();
   const c = useColors(),
     [open, set] = useState(sync === "detalhes"),
     [leaving, ask] = useState(false),
+    [dropping, drop] = useState<Event | "todos">(),
+    [busy, work] = useState(false),
+    [error, fail] = useState(""),
     store = { queue: useQueue() },
-    { offline, syncState, discard, retry } = useNetwork(),
+    { offline, syncState, discard, retry, refresh } = useNetwork(),
     { account, role } = useSession();
   // fila: pendentes (ainda vão subir) + "atenção" (o servidor recusou; ficam aqui até alguém descartar)
   const attention = store.queue.filter((e) => e.attention),
@@ -63,6 +83,28 @@ export function Sync() {
         : q || syncState === "syncing"
           ? "Sincronizando"
           : "Sincronizado";
+  // O saldo daqui ainda pode contar o que foi recusado: antes de corrigir, vale o do servidor.
+  async function fix(e: Event) {
+    work(true);
+    fail("");
+    const ok = await refresh();
+    work(false);
+    if (!ok)
+      return fail(
+        "Não foi possível conferir o saldo no servidor. O lançamento continua aqui. Tente de novo.",
+      );
+    set(false);
+    router.push(correction(e)!);
+  }
+  async function confirmDrop() {
+    fail("");
+    try {
+      await discard(dropping === "todos" ? undefined : eventKey(dropping!));
+    } catch (e) {
+      fail((e as Error).message);
+    }
+    drop(undefined);
+  }
   return (
     <>
       <Tap style={[ui.row, { gap: s.sm }]} onPress={() => set(true)}>
@@ -73,80 +115,118 @@ export function Sync() {
         </T>
       </Tap>
       <Presence>
-        {open && (
-          <Sheet title={status} close={() => set(false)}>
-            <T>
-              {q
-                ? q === 1
-                  ? "1 alteração na fila."
-                  : q + " alterações na fila."
-                : "Nenhuma alteração pendente."}
-            </T>
-            <T v="meta" color={c.secondary}>
-              {offline
-                ? "Os lançamentos ficam neste aparelho até a conexão voltar. "
-                : failed
-                  ? "Não foi possível falar com o servidor. Tentamos de novo sozinhos. "
-                  : ""}
-              {DEMO
-                ? "Na demonstração, a sincronização é simulada neste aparelho."
-                : ""}
-            </T>
-            {attention.length > 0 && (
-              <T v="meta" color={c.warning[1]}>
-                {attention.length === 1
-                  ? "1 lançamento foi recusado pelo servidor. Confira o saldo e lance de novo se precisar."
-                  : attention.length +
-                    " lançamentos foram recusados pelo servidor. Confira o saldo e lance de novo se precisar."}
+        {open &&
+          (dropping ? (
+            <Sheet
+              title={
+                dropping === "todos"
+                  ? "Descartar todos os recusados?"
+                  : "Descartar lançamento?"
+              }
+              close={() => drop(undefined)}
+            >
+              {dropping !== "todos" && <T v="strong">{describe(dropping)}</T>}
+              <T>
+                O que foi recusado será apagado deste aparelho e não vai para o
+                servidor.
               </T>
-            )}
-            {store.queue.length > 0 && (
-              <View>
-                <InlineList items={store.queue} id={(e) => String(e.at) + e.action.type}>
-                  {(e) => (
-                    <Row>
-                      <T v="meta">
-                        {
-                          {
-                            romaneio: "Entrada de romaneio",
-                            novo: "Novo pedido",
-                            confirmar: "Confirmar pedido",
-                            cancelar: "Cancelar pedido",
-                            ...labels,
-                          }[e.action.type]
-                        }{" "}
-                        ·{" "}
-                        {e.action.type === "romaneio" ||
-                        e.action.type === "novo"
-                          ? e.action.items.length + " item(ns)"
-                          : "SKU " + e.sku}
-                        {e.attention ? " · " + e.attention : ""}
-                      </T>
-                    </Row>
-                  )}
-                </InlineList>
-              </View>
-            )}
-            <T v="strong">
-              {account || "Ana"} · {roleNames[role]}
-            </T>
-            {!DEMO && !offline && (failed || attention.length > 0) && (
+              <Button title="Voltar" onPress={() => drop(undefined)} />
+              <Button secondary title="Descartar" onPress={confirmDrop} />
+            </Sheet>
+          ) : (
+            <Sheet title={status} close={() => set(false)}>
+              <T>
+                {q
+                  ? plural(q, "lançamento", "lançamentos") + " para enviar."
+                  : "Nenhum lançamento para enviar."}
+              </T>
+              <T v="meta" color={c.secondary}>
+                {offline
+                  ? "Os lançamentos ficam neste aparelho até a conexão voltar. "
+                  : failed
+                    ? "Não foi possível falar com o servidor. Tentamos de novo sozinhos. "
+                    : ""}
+                {DEMO
+                  ? "Na demonstração, a sincronização é simulada neste aparelho."
+                  : ""}
+              </T>
+              {attention.length > 0 && (
+                <T v="meta" color={c.warning[1]}>
+                  {plural(
+                    attention.length,
+                    "lançamento foi recusado",
+                    "lançamentos foram recusados",
+                  )}{" "}
+                  pelo servidor.{" "}
+                  {offline
+                    ? "Conecte-se para corrigir ou descartar."
+                    : "Corrija ou descarte cada um."}
+                </T>
+              )}
+              <Note error>{error}</Note>
+              {store.queue.length > 0 && (
+                <View>
+                  <InlineList items={store.queue} id={eventKey}>
+                    {(e) => (
+                      <Row>
+                        <View style={[ui.grow, { gap: s.sm }]}>
+                          <T v="meta">
+                            {describe(e)}
+                            {e.attention ? " · " + e.attention : ""}
+                          </T>
+                          {e.attention && !offline && (
+                            <View style={ui.row}>
+                              {correction(e) && (
+                                <Button
+                                  title="Corrigir"
+                                  label={"Corrigir " + describe(e)}
+                                  disabled={busy}
+                                  onPress={() => fix(e)}
+                                />
+                              )}
+                              <Button
+                                secondary
+                                title="Descartar"
+                                label={"Descartar " + describe(e)}
+                                disabled={busy}
+                                onPress={() => drop(e)}
+                              />
+                            </View>
+                          )}
+                        </View>
+                      </Row>
+                    )}
+                  </InlineList>
+                </View>
+              )}
+              <T v="strong">
+                {account || "Ana"} · {roleNames[role]}
+              </T>
+              {failed && !offline && (
+                <Button
+                  title="Tentar de novo"
+                  secondary
+                  onPress={() => retry()}
+                />
+              )}
+              {attention.length > 1 && !offline && (
+                <Button
+                  title="Descartar todos os recusados"
+                  secondary
+                  disabled={busy}
+                  onPress={() => drop("todos")}
+                />
+              )}
               <Button
-                title={attention.length ? "Descartar recusados" : "Tentar agora"}
+                title="Sair da conta"
                 secondary
-                onPress={() => (attention.length ? discard() : retry())}
+                onPress={() => {
+                  set(false);
+                  ask(true);
+                }}
               />
-            )}
-            <Button
-              title="Sair da conta"
-              secondary
-              onPress={() => {
-                set(false);
-                ask(true);
-              }}
-            />
-          </Sheet>
-        )}
+            </Sheet>
+          ))}
       </Presence>
       <Presence>
         {leaving && <ConfirmLogout close={() => ask(false)} />}
@@ -334,7 +414,7 @@ export function Operation({
           />
         </>
       )}
-      {!!error && <T color={c.danger[1]}>{error}</T>}
+      <Note error>{error}</Note>
       <Button
         title={mode === "editar" ? "Salvar alterações" : labels[mode]}
         onPress={submit}

@@ -49,7 +49,7 @@ export default function Team() {
         />
       ) : offline ? (
         <State
-          title="Sem internet"
+          title="Sem conexão"
           body="Conecte-se para ver e mudar os acessos da equipe."
         />
       ) : error ? (
@@ -59,7 +59,7 @@ export default function Team() {
           retry={load}
         />
       ) : !people ? (
-        <Note>Carregando…</Note>
+        <Note live>Carregando…</Note>
       ) : (
         <Panel>
           {people.map((p, i) => {
@@ -115,8 +115,11 @@ function Manage({
     [result, tell] = useState<{ at: Part; text: string; error?: boolean }>(),
     [busy, set] = useState(false);
   // A resposta aparece junto do botão usado: o painel rola em telas pequenas.
-  const answer = (at: Part) =>
-    result?.at === at && <Note error={result.error}>{result.text}</Note>;
+  const answer = (at: Part) => (
+    <Note live error={result?.error}>
+      {result?.at === at && result.text}
+    </Note>
+  );
   async function run(
     at: Part,
     action: () => Promise<Person | void>,
@@ -153,8 +156,8 @@ function Manage({
       <Sheet title="Desativar acesso?" close={() => !busy && ask(false)}>
         <T>
           {p.fullName} sai da conta em todos os aparelhos. Lançamentos feitos
-          sem internet e ainda não enviados só sobem se você liberar o acesso de
-          novo.
+          sem conexão e ainda não enviados só vão para o servidor se você
+          liberar o acesso de novo.
         </T>
         <Button
           title="Manter acesso"
@@ -197,7 +200,7 @@ function Manage({
         />
       )}
       {answer("access")}
-      <T v="label">Papel</T>
+      <T v="label">Perfil</T>
       <Choice
         options={roles.map((r) => roleNames[r])}
         value={roleNames[role]}
@@ -205,13 +208,13 @@ function Manage({
       />
       <Button
         secondary
-        title="Salvar papel"
+        title="Salvar perfil"
         disabled={busy || role === p.role}
         onPress={() =>
           run(
             "role",
             () => setRole(api, p.id, role),
-            "Papel salvo. As telas da pessoa mudam quando ela entrar de novo.",
+            "Perfil salvo. As telas da pessoa mudam quando ela entrar de novo.",
           )
         }
       />

@@ -8,6 +8,7 @@ import {
   useMovements,
   useSession,
 } from "@/data/context";
+import { DEMO } from "@/data/config";
 import { examples } from "@/data/fixtures";
 import { movementId, available } from "@/data/inventory";
 import { Screen, Lines, Note, useSave } from "@/theme/flows";
@@ -20,7 +21,8 @@ export default function Order() {
       movements: useMovements(),
     },
     { canMove } = useSession(),
-    { id, exemplo } = useLocalSearchParams(),
+    { id, exemplo: example } = useLocalSearchParams(),
+    exemplo = DEMO && example,
     { busy, error, save } = useSave();
   const { exampleOrders, exampleMovements } = useMemo(
     () => examples(store.products),
@@ -53,13 +55,10 @@ export default function Order() {
               <Note>
                 A confirmação retira os produtos do estoque e encerra o pedido.
               </Note>
-              {missing && (
-                <Note error>
-                  Estoque insuficiente para{" "}
-                  {store.products.find((p) => p.sku === missing.sku)?.name}.
-                  Nenhuma baixa foi feita.
-                </Note>
-              )}
+              <Note error>
+                {missing &&
+                  `Estoque insuficiente para ${store.products.find((p) => p.sku === missing.sku)?.name}. Nenhuma baixa foi feita.`}
+              </Note>
               {canMove && (
                 <>
                   <Note error>{error}</Note>
