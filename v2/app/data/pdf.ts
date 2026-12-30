@@ -14,3 +14,10 @@ export async function pages(asset: DocumentPickerAsset) {
     })
   ).getPageCount();
 }
+
+/** Só o app web desenha as páginas (pdf.web.ts). */
+export async function render(
+  _asset: DocumentPickerAsset,
+): Promise<{ close(): void; page(n: number): Promise<Blob> }> {
+  throw Error("Adicione a revista pelo site.");
+}

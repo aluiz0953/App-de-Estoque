@@ -106,7 +106,8 @@ export type Action =
   | { type: "retirar"; qty: number; reason: string }
   | { type: "pedido"; qty: number; customer: string }
   | { type: "confirmar" | "cancelar"; id: number }
-  | { type: "editar"; price: number; min: number }
+  // sem `min`: a pessoa não mexeu no estoque mínimo, e o envio não o sobrescreve no servidor
+  | { type: "editar"; price: number; min?: number }
   | { type: "arquivar" };
 // `attention`: o servidor recusou (ex.: estoque insuficiente). Fica na fila, sem perder dado, até alguém descartar.
 export type Event = { action: Action; sku: string; at: number; by: string; attention?: string };
@@ -232,13 +233,12 @@ export function change(store: Store, event: Event, role: Role) {
       if (
         !Number.isFinite(a.price) ||
         a.price <= 0 ||
-        !Number.isSafeInteger(a.min) ||
-        a.min < 0
+        (a.min !== undefined && (!Number.isSafeInteger(a.min) || a.min < 0))
       )
         throw Error("Confira o preço e o estoque mínimo.");
       const p = product(sku);
       p.price = a.price;
-      p.min = a.min;
+      if (a.min !== undefined) p.min = a.min;
       break;
     case "arquivar": {
       const p = product(sku);

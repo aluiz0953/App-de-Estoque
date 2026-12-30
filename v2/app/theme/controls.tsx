@@ -373,6 +373,7 @@ export function Operation({
     commit = useCommit(),
     [price, setPrice] = useState(p.price.toFixed(2).replace(".", ",")),
     [min, setMin] = useState(String(p.min)),
+    [minAberto] = useState(min),
     [error, fail] = useState("");
   async function submit() {
     try {
@@ -382,7 +383,8 @@ export function Operation({
           ? {
               type: mode,
               price: Number(price.replace(",", ".")),
-              min: min ? Number(min) : NaN,
+              // só vai o mínimo que a pessoa mudou
+              min: min === minAberto ? undefined : min ? Number(min) : NaN,
             }
           : { type: mode },
         mode === "editar" ? "Produto atualizado" : "Produto arquivado",

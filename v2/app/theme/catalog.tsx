@@ -3,7 +3,8 @@ import { Reveal, Skeleton } from "./Skeleton";
 import { Image } from "expo-image";
 import { Platform, StyleSheet } from "react-native";
 import { useNetwork } from "@/data/context";
-import { DEMO } from "@/data/config";
+import { API_URL, DEMO } from "@/data/config";
+import { authHeaders } from "@/data/server";
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import {
@@ -45,16 +46,54 @@ function CatalogImage({
   const { offline, cachePage } = useNetwork();
   const c = useColors();
   const reduced = useReducedMotion();
-  const uri = source(id, page);
+  // Revista do servidor: a imagem exige o token. No aparelho ele vai no cabeçalho; na web, a imagem
+  // é baixada com ele e mostrada por um endereço local.
+  const remote = !!item.remota,
+    web = Platform.OS === "web";
+  const address = (n: number) =>
+    remote ? API_URL + "/api" + imagem(id, n) : source(id, n);
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
     "loading",
   );
+  const [blob, setBlob] = useState<string>();
+  useEffect(() => {
+    // sem conexão nem tenta: quando ela volta, o efeito roda de novo
+    if (!remote || !web || offline || blob) return;
+    setStatus("loading");
+    let on = true;
+    fetch(address(page)!, { headers: authHeaders() })
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return r.blob();
+      })
+      .then(
+        (b) => on && setBlob(URL.createObjectURL(b)),
+        () => on && setStatus("error"),
+      );
+    return () => {
+      on = false;
+    };
+  }, [remote, web, id, page, offline]);
+  // à parte: cair a conexão não pode jogar fora a página já baixada
+  useEffect(
+    () => () => {
+      if (blob) URL.revokeObjectURL(blob);
+    },
+    [blob],
+  );
+  const uri = remote && web ? blob : address(page);
   useEffect(() => {
     if (!prefetch || !page || status !== "ready") return;
     for (const n of vizinhas(page, totalPaginas)) {
-      const url = source(id, n);
-      if (url)
-        void Image.prefetch(url, "disk")
+      const url = address(n);
+      if (remote && web)
+        // só aquece o cache do navegador
+        void fetch(url!, { headers: authHeaders() }).catch(() => {});
+      else if (url)
+        void Image.prefetch(url, {
+          cachePolicy: "disk",
+          headers: remote ? authHeaders() : undefined,
+        })
           .then((ok) => {
             if (ok) cachePage(id, n);
           })
@@ -62,7 +101,9 @@ function CatalogImage({
     }
   }, [prefetch, page, totalPaginas, id, status, cachePage]);
   const failed =
-    !uri || status === "error" || (offline && !item.salvas.includes(page));
+    (!uri && !(remote && web)) ||
+    status === "error" ||
+    (offline && !item.salvas.includes(page));
   const reason = offline ? "Precisa de conexão" : "Imagem indisponível";
   return (
     <View
@@ -97,7 +138,10 @@ function CatalogImage({
           <Image
             testID={imagem(id, page)}
             accessibilityLabel={descricao(item, page)}
-            source={{ uri }}
+            source={{
+              uri,
+              headers: remote && !web ? authHeaders() : undefined,
+            }}
             transition={reduced ? 0 : 130}
             recyclingKey={uri}
             cachePolicy="disk"
@@ -132,7 +176,7 @@ export function Paper({
     pad = compact ? s.sm : s.page;
   const color =
     item.marcaId === 1 ? c.accent : item.marcaId === 2 ? c.ink : c.rose;
-  if (item.oficial)
+  if (item.oficial || item.remota)
     return (
       <CatalogImage
         key={item.id + "-" + page}
@@ -142,7 +186,7 @@ export function Paper({
         prefetch={prefetch}
       />
     );
-  // O app ainda não guarda as imagens das revistas adicionadas nele.
+  // Demonstração e revistas antigas, guardadas só no aparelho: sem imagens.
   const note = DEMO ? "Exemplo" : "Sem imagem";
   return (
     <View

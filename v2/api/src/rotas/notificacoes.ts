@@ -17,6 +17,7 @@ const paraNotif = (r: Record<string, any>) => ({
   loteId: r.lote_id,
   dadosAdicionais: r.dados_adicionais,
   status: r.status,
+  lida: !!r.lida_em,
   dataCriacao: r.data_criacao,
   dataProcessamento: r.data_processamento,
   dataEnvio: r.data_envio,
@@ -37,7 +38,12 @@ notificacoes.get("/", async (c) => {
 notificacoes.put("/:id/read", async (c) => {
   const nid = id(c);
   await c.env.DB
-    .prepare("UPDATE notificacoes SET status = 'PROCESSADO', data_processamento = ? WHERE id = ? AND status = 'PENDENTE'")
+    .prepare(
+      `UPDATE notificacoes SET lida_em = COALESCE(lida_em, ?1),
+         data_processamento = CASE status WHEN 'PENDENTE' THEN ?1 ELSE data_processamento END,
+         status = CASE status WHEN 'PENDENTE' THEN 'PROCESSADO' ELSE status END
+       WHERE id = ?2`,
+    )
     .bind(agoraIso(), nid)
     .run();
   const n = await c.env.DB.prepare("SELECT * FROM notificacoes WHERE id = ?").bind(nid).first();

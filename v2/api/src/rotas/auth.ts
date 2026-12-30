@@ -25,13 +25,15 @@ function cookieSessao(ambiente: string | undefined, token: string, persistente: 
 const cookieLimpo = (ambiente?: string) =>
   `${nomeCookie(ambiente)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` + (ambiente === "local" ? "" : "; Secure");
 
+/** 10/min por chave. Opcional como o limite geral: sem o binding não limita. */
+async function limitar(rl: RateLimit | undefined, key: string) {
+  if (rl && !(await rl.limit({ key })).success)
+    throw new Erro(429, "MUITAS_REQUISICOES", "Muitas requisições. Tente novamente em instantes.", undefined, { "Retry-After": "60" });
+}
+
 auth.post("/login", async (c) => {
   const ip = c.get("ip");
-  if (c.env.RL_LOGIN) {
-    const { success } = await c.env.RL_LOGIN.limit({ key: ip });
-    if (!success)
-      throw new Erro(429, "MUITAS_REQUISICOES", "Muitas requisições. Tente novamente em instantes.", undefined, { "Retry-After": "60" });
-  }
+  await limitar(c.env.RL_LOGIN, ip);
   const b = await json(c);
   const username = texto(b.username, "username", 50)!;
   const senha = typeof b.password === "string" ? b.password : "";
@@ -98,6 +100,7 @@ auth.post("/login", async (c) => {
 });
 
 auth.post("/register", async (c) => {
+  await limitar(c.env.RL_LOGIN, "cadastro|" + c.get("ip")); // contagem própria: não gasta a de entrar
   const b = await json(c);
   const username = texto(b.username, "username", 50)!;
   const email = texto(b.email, "email", 100)!;

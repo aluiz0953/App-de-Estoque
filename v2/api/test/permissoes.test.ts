@@ -1,5 +1,6 @@
+import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { criarProduto, limparBanco, req, tokenDe } from "./util";
+import { criarProduto, criarUsuario, limparBanco, req, tokenDe } from "./util";
 
 beforeEach(limparBanco);
 
@@ -43,7 +44,7 @@ const MATRIZ: [string, string, unknown, Papel[]][] = [
   ["PUT", "/usuarios/999/activate", undefined, ["ADMIN"]],
   ["PUT", "/usuarios/999/role", { role: "ADMIN" }, ["ADMIN"]],
   ["PUT", "/usuarios/999/senha", {}, ["ADMIN"]],
-  ["GET", "/usuarios/nomes", undefined, ["ADMIN", "MANAGER", "OPERATOR"]],
+  ["GET", "/usuarios/nomes", undefined, TODOS],
   ["POST", "/sync/mutacoes", {}, ["ADMIN", "MANAGER", "OPERATOR"]],
   ["GET", "/auth/profile", undefined, TODOS],
 ];
@@ -110,14 +111,24 @@ describe("matriz de permissões", () => {
     expect(post.status).toBe(403);
   });
 
-  it("AUDITOR lê catálogo/estoque/pedidos mas não escreve nem vê usuários e clientes", async () => {
+  it("AUDITOR lê catálogo/estoque/pedidos mas não escreve nem vê usuários (além dos nomes) e clientes", async () => {
     const aud = await tokenDe("AUDITOR");
     await criarProduto();
     for (const c of ["/produtos", "/marcas", "/linhas", "/pedidos", "/estoque/resumo", "/estoque/movimentacoes", "/revistas"])
       expect((await req(aud.token, "GET", c)).status).toBe(200);
-    for (const c of ["/usuarios", "/clientes", "/usuarios/nomes"]) expect((await req(aud.token, "GET", c)).status).toBe(403);
+    for (const c of ["/usuarios", "/clientes"]) expect((await req(aud.token, "GET", c)).status).toBe(403);
     for (const [m, c] of [["POST", "/produtos"], ["PUT", "/produtos/1"], ["POST", "/estoque/entrada"], ["POST", "/pedidos"], ["POST", "/sync/mutacoes"]])
       expect((await req(aud.token, m, c, {})).status).toBe(403);
+  });
+
+  it("nomes do histórico incluem quem foi desativado, mas não cadastro que nunca entrou", async () => {
+    const aud = await tokenDe("AUDITOR");
+    const saiu = await tokenDe("OPERATOR");
+    const pendente = await criarUsuario("OPERATOR", { ativo: false });
+    await env.DB.prepare("UPDATE usuarios SET is_active = 0 WHERE id = ?").bind(saiu.id).run();
+    const ids = (await req(aud.token, "GET", "/usuarios/nomes")).json.map((u: any) => u.id);
+    expect(ids).toContain(saiu.id);
+    expect(ids).not.toContain(pendente.id);
   });
 
   it("conta desativada perde o acesso na hora; ADMIN não se desativa nem muda o próprio papel", async () => {

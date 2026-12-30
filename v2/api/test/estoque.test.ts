@@ -107,3 +107,18 @@ describe("disponibilidade e resumo", () => {
     expect(ehFalhaDeGuarda(new Error("D1_ERROR: UNIQUE constraint failed: mutacoes_processadas.id"))).toBe(false);
   });
 });
+
+describe("histórico por detalhe", () => {
+  it("separa Uso interno, Brinde e Pedido confirmado; vazio = sem detalhe", async () => {
+    const { token, id: uid } = await tokenDe("OPERATOR");
+    const p = await criarProduto();
+    await criarLote(p, { quantidade: 10, validade: "2030-01-01" }, uid);
+    for (const [motivo, detalhe] of [["OUTRO", "Uso interno"], ["OUTRO", "Brinde"], ["VENDA", "Pedido confirmado"], ["VENDA", undefined]])
+      expect((await req(token, "POST", "/estoque/saida/fefo", { produtoId: p, quantidade: 1, motivo, detalhe })).status).toBe(200);
+    const busca = async (q: string) => (await req(token, "GET", `/estoque/movimentacoes/historico?${q}`)).json;
+    expect((await busca("detalhe=Brinde")).content.map((m: any) => m.detalhe)).toEqual(["Brinde"]);
+    expect(await busca("detalhe=Uso%20interno")).toMatchObject({ totalElements: 1 });
+    expect((await busca("motivo=VENDA&detalhe=")).content.map((m: any) => m.detalhe)).toEqual([null]);
+    expect(await busca("motivo=VENDA")).toMatchObject({ totalElements: 2 });
+  });
+});

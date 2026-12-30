@@ -54,7 +54,7 @@ Cobertura: saída FIFO/FEFO multilote e 409 sem gravar nada, corrida de duas sa�
 | `AMBIENTE` | `vars` | `local` só em desenvolvimento |
 | `CORS_ORIGENS` | `vars` | origens do app web, separadas por vírgula (padrão `http://localhost:8081,http://127.0.0.1:8081`); só o que estiver na lista recebe CORS. Só é preciso para um app web servido de outra origem |
 | `DB` | binding | D1 (dados e páginas das revistas) |
-| `RL_GERAL`, `RL_LOGIN` | bindings (opcionais) | Rate Limiting: 300/min geral e 10/min no login por IP. Declare em `wrangler.jsonc` (`ratelimits`) ao publicar |
+| `RL_GERAL`, `RL_LOGIN` | `ratelimits` | por IP: 300/min geral; 10/min para entrar e 10/min para criar conta |
 
 Segredos locais ficam em `.dev.vars` (ignorado pelo git). Nunca coloque credenciais reais no repositório.
 
@@ -70,7 +70,7 @@ Segredos locais ficam em `.dev.vars` (ignorado pelo git). Nunca coloque credenci
 
 Nesta ordem, porque o Worker novo grava na coluna `detalhe` e o app novo usa as rotas novas:
 
-1. `npx wrangler d1 migrations apply estoque --remote` (0003 é aditiva: o Worker anterior continua funcionando com ela).
+1. `npx wrangler d1 migrations apply estoque --remote` (0003 e 0004 são aditivas: o Worker anterior continua funcionando com elas).
 2. `npm run deploy`: gera o app web (precisa de `npm ci` em `../app`) e publica o Worker com ele. `wrangler deploy` sozinho para com erro se o app web não foi gerado, mas publica um `dist` antigo se houver. Não deixe `EXPO_PUBLIC_API_URL` nem `EXPO_PUBLIC_DEMO` definidos nesse terminal.
 3. Só então publicar o app Android. O app 2.1.0 continua funcionando com o servidor novo.
 

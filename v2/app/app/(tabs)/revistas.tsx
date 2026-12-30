@@ -34,8 +34,10 @@ const MagazineRow = memo(function MagazineRow({
         {pending ? (
           <Pill tone="warning">Processando</Pill>
         ) : offline &&
-          (DEMO || item.oficial) && // as adicionadas aqui não têm imagem para salvar
-          (saved.length || item.salvas.includes(0) || !item.oficial) ? (
+          (DEMO || item.oficial || item.remota) && // as antigas, só locais, não têm imagem
+          (saved.length ||
+            item.salvas.includes(0) ||
+            !(item.oficial || item.remota)) ? (
           <T v="label" color={saved.length ? c.accent : c.secondary}>
             {saved.length
               ? saved.length + " de " + item.totalPaginas + " salvas"
@@ -100,11 +102,16 @@ const MagazineRow = memo(function MagazineRow({
 });
 import { useState } from "react";
 import { View } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import Plus from "lucide-react-native/icons/plus";
 import Trash2 from "lucide-react-native/icons/trash-2";
-import { brands } from "@/data/fixtures";
-import { useCatalogs, useNetwork, useSession } from "@/data/context";
+import { brandNames } from "@/data/products";
+import {
+  useCatalogs,
+  useNetwork,
+  useProducts,
+  useSession,
+} from "@/data/context";
 import { DEMO } from "@/data/config";
 import { Screen, Choice, Panel, Note } from "@/theme/flows";
 import {
@@ -122,9 +129,26 @@ import { Paper, count } from "@/theme/catalog";
 
 export default function Revistas() {
   const catalogs = useCatalogs(),
-    { offline, manage } = useNetwork(),
+    { offline, manage, syncMagazines } = useNetwork(),
     { canEdit } = useSession(),
-    c = useColors();
+    c = useColors(),
+    products = useProducts(),
+    brands = useMemo(
+      () =>
+        brandNames([
+          ...products,
+          ...catalogs.map((r) => ({ brand: r.marcaNome })),
+        ]),
+      [products, catalogs],
+    );
+  const [stale, setStale] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (offline) return;
+      setStale(false);
+      syncMagazines().catch(() => setStale(true));
+    }, [offline, syncMagazines]),
+  );
   const { marca, estado, excluir, tema, perfil } = useLocalSearchParams();
   const [brand, select] = useState<string>(
     brands[Number(marca) - 1] ?? "Todas",
@@ -203,6 +227,9 @@ export default function Revistas() {
           Só as páginas salvas abrem agora. Conecte-se para consultar as demais.
         </Note>
       )}
+      <Note error>
+        {stale && "Não foi possível atualizar a lista de revistas."}
+      </Note>
       {add}
       {!!catalogs.length && estado !== "processando" && (
         <Choice options={["Todas", ...brands]} value={brand} select={select} />
@@ -215,8 +242,9 @@ export default function Revistas() {
               {selected.marcaNome} · {selected.titulo}
             </T>
             <T>
-              A revista e todas as páginas salvas serão removidas deste
-              aparelho.
+              {selected.remota
+                ? "A revista e todas as páginas serão removidas para todas as pessoas."
+                : "A revista e todas as páginas salvas serão removidas deste aparelho."}
             </T>
             <Note error>
               {error && "Não foi possível excluir. Tente de novo."}

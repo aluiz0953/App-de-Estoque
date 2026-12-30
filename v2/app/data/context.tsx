@@ -34,6 +34,7 @@ import { DEMO } from "./config";
 import { api, setToken, onUnauthorized } from "./server";
 import { ApiError } from "./api";
 import { openSession } from "./account";
+import * as magazines from "./magazines";
 import { readToken, saveToken, clearToken } from "./token";
 import {
   push,
@@ -479,11 +480,22 @@ function useStore(stressMode: boolean) {
   async function manage(item: Revista | number) {
     if (offline || !(role === "ADMIN" || role === "MANAGER"))
       throw Error("Ação indisponível.");
+    if (
+      typeof item === "number" &&
+      latest.current.find((r) => r.id === item)?.remota
+    )
+      await magazines.remove(api, item);
     await updateCatalogs((list) =>
       typeof item === "number" ? excluir(list, item, role) : [item, ...list],
     );
     toast(typeof item === "number" ? "Revista excluída" : "Revista adicionada");
     confirmSave(0);
+  }
+  /** Traz a lista de revistas do servidor. */
+  async function syncMagazines() {
+    if (DEMO || !remoteRef.current || offlineRef.current) return;
+    const server = await magazines.list(api);
+    await updateCatalogs((list) => magazines.merge(list, server));
   }
   function cachePage(id: number, n: number) {
     if (offline) return;
@@ -504,6 +516,7 @@ function useStore(stressMode: boolean) {
     login: useMemo(() => login, []),
     manage: useMemo(() => manage, [offline, role]),
     cachePage: useMemo(() => cachePage, [offline]),
+    syncMagazines: useMemo(() => syncMagazines, []),
     signIn: useMemo(() => signIn, []),
     logout: useMemo(() => logout, []),
     discard: useMemo(() => discard, []),
@@ -547,6 +560,7 @@ const Network = React.createContext<
     | "offline"
     | "manage"
     | "cachePage"
+    | "syncMagazines"
     | "syncState"
     | "discard"
     | "retry"
@@ -617,6 +631,7 @@ function Local({
     manage,
     offline,
     cachePage,
+    syncMagazines,
     syncState,
     discard,
     retry,
@@ -629,8 +644,26 @@ function Local({
     [account, login, role, canMove, canEdit, signIn, logout],
   );
   const network = useMemo(
-    () => ({ offline, manage, cachePage, syncState, discard, retry, refresh }),
-    [offline, manage, cachePage, syncState, discard, retry, refresh],
+    () => ({
+      offline,
+      manage,
+      cachePage,
+      syncMagazines,
+      syncState,
+      discard,
+      retry,
+      refresh,
+    }),
+    [
+      offline,
+      manage,
+      cachePage,
+      syncMagazines,
+      syncState,
+      discard,
+      retry,
+      refresh,
+    ],
   );
   return (
     <>

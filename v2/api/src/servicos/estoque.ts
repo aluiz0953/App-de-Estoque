@@ -313,7 +313,7 @@ export async function movimentacoesRecentes(db: D1Database, dias: number, tipo: 
 
 export async function historico(
   db: D1Database,
-  f: { produtoId?: number; usuarioId?: number; tipo?: string; motivo?: string; ini?: string; fimExclusivo?: string },
+  f: { produtoId?: number; usuarioId?: number; tipo?: string; motivo?: string; detalhe?: string; ini?: string; fimExclusivo?: string },
   page: number,
   size: number,
 ) {
@@ -324,6 +324,7 @@ export async function historico(
   if (f.usuarioId) add("m.usuario_id = ?", f.usuarioId);
   if (f.tipo) add("m.tipo = ?", f.tipo);
   if (f.motivo) add("m.motivo = ?", f.motivo);
+  if (f.detalhe !== undefined) add("COALESCE(m.detalhe, '') = ?", f.detalhe); // vazio = sem detalhe
   if (f.ini) add("m.data_movimentacao >= ?", f.ini);
   if (f.fimExclusivo) add("m.data_movimentacao < ?", f.fimExclusivo);
   const where = w.length ? ` WHERE ${w.join(" AND ")}` : "";

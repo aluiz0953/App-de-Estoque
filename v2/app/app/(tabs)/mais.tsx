@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { router } from "expo-router";
+import Bell from "lucide-react-native/icons/bell";
 import History from "lucide-react-native/icons/history";
+import ChartColumn from "lucide-react-native/icons/chart-column";
 import CircleHelp from "lucide-react-native/icons/circle-help";
 import LogOut from "lucide-react-native/icons/log-out";
 import UserRound from "lucide-react-native/icons/user-round";
@@ -22,7 +24,7 @@ import { View } from "react-native";
 export default function More() {
   const c = useColors();
   const theme = useThemeChoice();
-  const { account } = useSession();
+  const { account, role } = useSession();
   const [leaving, ask] = useState(false);
   return (
     <Screen tab title="Mais" empty="Nenhuma opção disponível">
@@ -34,11 +36,27 @@ export default function More() {
             <Note>Seus dados, senha e equipe</Note>
           </View>
         </Row>
+        {role !== "OPERATOR" && (
+          <Row onPress={() => router.push("/avisos")}>
+            <Bell color={c.accent} />
+            <View style={ui.grow}>
+              <T v="strong">Avisos</T>
+              <Note>Estoque baixo e validade dos produtos</Note>
+            </View>
+          </Row>
+        )}
+        <Row onPress={() => router.push("/relatorio")}>
+          <ChartColumn color={c.accent} />
+          <View style={ui.grow}>
+            <T v="strong">Relatório</T>
+            <Note>Valor do estoque, lucro possível e lotes</Note>
+          </View>
+        </Row>
         <Row onPress={() => router.push("/historico")}>
           <History color={c.accent} />
           <View style={ui.grow}>
             <T v="strong">Histórico</T>
-            <Note>Entradas e saídas por período e motivo</Note>
+            <Note>Entradas e saídas, com filtros</Note>
           </View>
         </Row>
         <Row onPress={() => router.push("/tutorial")}>
@@ -52,7 +70,9 @@ export default function More() {
           <LogOut color={c.accent} />
           <View style={ui.grow}>
             <T v="strong">Sair da conta</T>
-            <Note>{account ? "Conectado como " + account : "Trocar de usuário"}</Note>
+            <Note>
+              {account ? "Conectado como " + account : "Trocar de usuário"}
+            </Note>
           </View>
         </Row>
       </Panel>

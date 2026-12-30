@@ -22,9 +22,10 @@ const paraUsuario = (r: Record<string, any>) => ({
 });
 const COLS = "id, username, email, full_name, role, is_active, created_at, last_login";
 
-usuarios.get("/nomes", exigir(...LEITURA), async (c) =>
+// Filtro do histórico: o auditor também usa, e quem foi desativado continua lá (cadastro que nunca entrou, não).
+usuarios.get("/nomes", exigir(...LEITURA, "AUDITOR"), async (c) =>
   c.json(
-    (await c.env.DB.prepare("SELECT id, username, full_name FROM usuarios WHERE is_active = 1 ORDER BY full_name COLLATE NOCASE").all<Record<string, any>>()).results.map(
+    (await c.env.DB.prepare("SELECT id, username, full_name FROM usuarios WHERE is_active = 1 OR last_login IS NOT NULL ORDER BY is_active DESC, full_name COLLATE NOCASE").all<Record<string, any>>()).results.map(
       (u) => ({ id: u.id, username: u.username, fullName: u.full_name }),
     ),
   ),

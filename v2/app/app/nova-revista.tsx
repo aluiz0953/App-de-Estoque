@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import { getDocumentAsync } from "expo-document-picker";
-import { pages as countPages } from "@/data/pdf";
+import {
+  getDocumentAsync,
+  type DocumentPickerAsset,
+} from "expo-document-picker";
+import { pages as countPages, render } from "@/data/pdf";
+import { upload, ReadableError } from "@/data/magazines";
+import { api } from "@/data/server";
+import { ApiError } from "@/data/api";
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -23,12 +29,20 @@ export default function NewMagazine() {
     { role, canEdit } = useSession(),
     c = useColors();
   const { estado } = useLocalSearchParams();
+  const web = Platform.OS === "web";
+  // Marcas do servidor (as novas também). Na demonstração, as três de exemplo.
+  const [marks, load] = useState<{ id: number; nome: string }[]>(
+    DEMO ? brands.map((nome, i) => ({ id: i + 1, nome })) : [],
+  );
   const [brand, select] = useState(""),
     [title, setTitle] = useState(""),
-    [pdf, setPdf] = useState<{ name: string; pages: number }>(),
+    [pdf, setPdf] = useState<{
+      name: string;
+      pages: number;
+      asset: DocumentPickerAsset;
+    }>(),
     [error, fail] = useState(""),
     [reading, read] = useState(false);
-  // O andamento só existe na demonstração: o app de verdade não processa as páginas.
   const [progress, setProgress] = useState<number | null>(
     DEMO && estado === "processando" ? 12 : null,
   );
@@ -42,6 +56,17 @@ export default function NewMagazine() {
       active.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (DEMO || !web || !canEdit || offline) return;
+    let on = true;
+    api.get<{ id: number; nome: string }[]>("/api/marcas").then(
+      (list) => on && load(list),
+      () => on && fail("Não foi possível carregar as marcas. Tente de novo."),
+    );
+    return () => {
+      on = false;
+    };
+  }, [web, canEdit, offline]);
   function back() {
     router.canGoBack() ? router.back() : router.replace("/revistas");
   }
@@ -60,7 +85,7 @@ export default function NewMagazine() {
       const pages = await countPages(asset);
       if (pages < 1 || pages > 200)
         return fail("Escolha um PDF com 1 a 200 páginas.");
-      setPdf({ name: asset.name, pages });
+      setPdf({ name: asset.name, pages, asset });
     } catch (e) {
       if (e instanceof RangeError && Platform.OS !== "web")
         return fail("Para PDFs acima de 2 MB, use o computador.");
@@ -69,36 +94,57 @@ export default function NewMagazine() {
       read(false);
     }
   }
+  async function send(file: NonNullable<typeof pdf>, marcaId: number) {
+    setProgress(0);
+    const document = await render(file.asset);
+    try {
+      await upload(
+        api,
+        { marcaId, titulo: title, totalPaginas: file.pages },
+        async (n) => {
+          if (!active.current || !allowed.current) throw Error();
+          return document.page(n);
+        },
+        (n) => active.current && setProgress(n),
+      );
+    } finally {
+      document.close();
+    }
+    if (active.current) router.replace("/revistas");
+  }
   async function submit() {
     if (!pdf || saving.current) return;
     saving.current = true;
     fail("");
+    const marcaId = marks.find((m) => m.nome === brand)?.id ?? 0;
     try {
+      if (!DEMO) return await send(pdf, marcaId);
       let item = criar(
         {
-          marcaId: brands.findIndex((b) => b === brand) + 1,
+          marcaId,
           titulo: title,
           totalPaginas: pdf.pages,
         },
         role,
       );
-      if (DEMO) setProgress(0);
+      setProgress(0);
       for (let n = 0; n <= pdf.pages; n++) {
-        if (DEMO)
-          await new Promise((resolve) =>
-            setTimeout(resolve, Math.max(20, 1200 / pdf.pages)),
-          );
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.max(20, 1200 / pdf.pages)),
+        );
         if (!active.current) return;
         if (!allowed.current) throw Error();
         item = enviar(item, n, role);
-        if (DEMO) setProgress(n);
+        setProgress(n);
       }
       await manage(finalizar(item, role));
       if (active.current) router.replace("/revistas");
-    } catch {
+    } catch (e) {
       setProgress(null);
       fail(
-        "Não foi possível salvar a revista. Confira a conexão e tente de novo.",
+        e instanceof ReadableError || (e instanceof ApiError && !e.transient)
+          ? e.message
+          : "Não foi possível salvar a revista. Confira a conexão e tente de novo.",
       );
     } finally {
       saving.current = false;
@@ -126,6 +172,11 @@ export default function NewMagazine() {
           <State
             title="Somente leitura"
             body="Só a administração e a gerência podem adicionar revistas."
+          />
+        ) : !DEMO && !web ? (
+          <State
+            title="Adicione pelo site"
+            body="Para colocar uma revista nova, abra o sistema no navegador do computador e entre com a sua conta. Depois ela aparece aqui."
           />
         ) : offline ? (
           <State
@@ -158,13 +209,19 @@ export default function NewMagazine() {
               />
             </View>
             <Note>
-              Simulação local. Ao sair, o processamento será interrompido.
+              {DEMO
+                ? "Simulação local. Ao sair, o processamento será interrompido."
+                : "Enviando as páginas. Não feche esta tela até terminar."}
             </Note>
           </View>
         ) : (
           <>
             <T v="label">Marca</T>
-            <Choice options={[...brands]} value={brand} select={select} />
+            <Choice
+              options={marks.map((m) => m.nome)}
+              value={brand}
+              select={select}
+            />
             <Input
               label="Título da revista"
               value={title}
@@ -196,7 +253,7 @@ export default function NewMagazine() {
               <Note>
                 {DEMO
                   ? "Até 200 páginas. A demonstração lê a quantidade de páginas e usa imagens de exemplo. O PDF fica no aparelho."
-                  : "Até 200 páginas. Por enquanto, o app guarda só o título e a quantidade de páginas, e só neste aparelho. As imagens das páginas não aparecem."}
+                  : "Até 200 páginas. A revista fica disponível para todas as pessoas, no site e no aplicativo."}
               </Note>
             </View>
             <Note error>{error}</Note>

@@ -5,6 +5,7 @@ import { useProducts, useMovements } from "@/data/context";
 import { DEMO } from "@/data/config";
 import { day, examples } from "@/data/fixtures";
 import { date, movementId, money } from "@/data/inventory";
+import { seen } from "@/data/history";
 import { Screen, Panel, Note, ProductName } from "@/theme/flows";
 import { Button, T, Row, State, ui, useColors } from "@/theme/ui";
 export default function Movement() {
@@ -16,7 +17,7 @@ export default function Movement() {
       : store.movements,
     c = useColors();
   const m = id
-      ? list.find((m) => movementId(m) === id)
+      ? (list.find((m) => movementId(m) === id) ?? seen.get(String(id)))
       : list[Number(indice ?? 0)],
     p = store.products.find((p) => p.sku === m?.sku);
   const d = new Date(m?.at ?? 0);

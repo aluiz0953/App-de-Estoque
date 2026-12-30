@@ -43,7 +43,7 @@ function SessionGate() {
   const { account } = useSession(),
     path = usePathname();
   useEffect(() => {
-    if (!DEMO && !account && path !== "/login" && path !== "/")
+    if (!DEMO && !account && !["/", "/login", "/criar-conta"].includes(path))
       router.replace("/login");
   }, [account, path]);
   return null;

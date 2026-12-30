@@ -4,7 +4,7 @@ export type Lot = { code: string; expiry: string; qty: number; cost: number };
 export type Product = {
   sku: string;
   name: string;
-  brand: (typeof brands)[number];
+  brand: string;
   line: string;
   kind: string;
   cost: number;
@@ -34,8 +34,9 @@ export type Order = {
   id: number;
   customer: string;
   items: Line[];
-  status: "Pendente" | "Confirmado" | "Cancelado";
+  status: "Pendente" | "Confirmado" | "Enviado" | "Entregue" | "Cancelado";
   sid?: number; // id no servidor (o id local é o instante da criação)
+  ref?: number; // id local antigo, depois que o do servidor o substitui
 };
 export function day(offset = 0, base = new Date()) {
   const d = new Date(base);

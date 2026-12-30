@@ -926,3 +926,31 @@ test("retirada que a 2.1.0 já tinha enviado sem detalhe não vira recusa nem du
   assert.deepEqual(out.attention, {});
   assert.equal(sent[1][0].id, sent[0][0].id);
 });
+
+test("mudar só o preço não manda o estoque mínimo (não desfaz o que outro aparelho definiu)", async () => {
+  const { products } = require("./dados.cjs");
+  const { api, calls } = client(() => res(200, {}));
+  const store = I.change(
+    {
+      products: [{ ...products[0], sid: 7, min: 0 }],
+      movements: [],
+      orders: [],
+      queue: [],
+    },
+    { at: 1, sku: products[0].sku, by: "ana", action: { type: "editar", price: 10 } },
+    "ADMIN",
+  );
+  assert.equal(store.products[0].min, 0);
+  await S.push(api, store);
+  assert.deepEqual(calls[0].body, { precoVendaCentavos: 1000 });
+});
+
+test("pedido que ganhou número do servidor continua achável pelo id local", () => {
+  const local = { id: 1700000000000, sid: 7, customer: "Ana", status: "Pendente", items: [] };
+  const server = { id: 7, cliente: { nome: "Ana" }, status: "PENDENTE", itens: [] };
+  const pulled = { products: [], lots: {}, orders: [server], movements: null };
+  const first = S.applyPull(store([], undefined, [local]), pulled).store;
+  assert.equal(S.findOrder(first.orders, 1700000000000).id, 7);
+  const again = S.applyPull(first, pulled);
+  assert.equal(S.findOrder((again?.store ?? first).orders, 1700000000000).id, 7);
+});

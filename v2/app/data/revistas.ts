@@ -10,6 +10,8 @@ export type Resumo = {
 };
 export type Revista = Resumo & {
   oficial?: boolean;
+  /** Guardada no servidor, com as imagens das páginas. */
+  remota?: boolean;
   status: "PROCESSANDO" | "PRONTA";
   salvas: number[];
 };
