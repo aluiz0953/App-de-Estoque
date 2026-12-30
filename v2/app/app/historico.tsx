@@ -205,7 +205,9 @@ export default function History() {
         <State
           title="Nenhuma movimentação encontrada"
           body={
-            active || type !== "Todos"
+            more
+              ? "Nada nas mais recentes. Toque em Carregar mais para procurar nas antigas."
+              : active || type !== "Todos"
               ? "Tente outros filtros."
               : "As entradas e saídas vão aparecer aqui."
           }
@@ -374,7 +376,7 @@ function PersonFilter({
   useEffect(() => {
     if (DEMO || offline) return load(undefined);
     let on = true;
-    // sem permissão para a lista (auditoria) ou sem resposta: ficam os nomes do aparelho
+    // sem resposta: ficam os nomes do aparelho
     people(api).then(
       (p) => on && load(p),
       () => {},
