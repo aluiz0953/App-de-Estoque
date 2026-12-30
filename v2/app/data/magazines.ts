@@ -7,6 +7,8 @@ import {
   type Revista,
 } from "./revistas.ts";
 
+/** Mensagem em português que a tela mostra como está. */
+export class ReadableError extends Error {}
 export const MAX_PAGE = 1_887_436; // MAX_PAGINA em v2/api/src/rotas/revistas.ts
 
 export const list = (api: Api) => api.get<Resumo[]>("/api/revistas");
@@ -79,5 +81,5 @@ export async function jpegUnder(
     const image = await render(scale, quality);
     if (image.size <= MAX_PAGE) return image;
   }
-  throw Error("Uma página ficou grande demais. Reduza o PDF e tente de novo.");
+  throw new ReadableError("Uma página ficou grande demais. Reduza o PDF e tente de novo.");
 }

@@ -71,6 +71,8 @@ test("página grande é reduzida até caber no limite", async () => {
   assert.equal(out.size, M.MAX_PAGE);
   assert.equal(tried.length, 3);
   await assert.rejects(M.jpegUnder(async () => ({ size: M.MAX_PAGE + 1 })), /grande demais/);
+  // erro que a tela mostra como está, em vez de culpar a conexão
+  await assert.rejects(M.jpegUnder(async () => ({ size: M.MAX_PAGE + 1 })), (e) => e instanceof M.ReadableError);
 });
 test("revista do servidor não é confundida com o conjunto antigo da demonstração", async () => {
   const remote = { ...resumo, id: 1, totalPaginas: 48, status: "PRONTA", salvas: [], remota: true };

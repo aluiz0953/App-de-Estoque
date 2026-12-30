@@ -6,7 +6,7 @@ import {
   type DocumentPickerAsset,
 } from "expo-document-picker";
 import { pages as countPages, render } from "@/data/pdf";
-import { upload } from "@/data/magazines";
+import { upload, ReadableError } from "@/data/magazines";
 import { api } from "@/data/server";
 import { ApiError } from "@/data/api";
 import Animated, {
@@ -142,7 +142,7 @@ export default function NewMagazine() {
     } catch (e) {
       setProgress(null);
       fail(
-        e instanceof ApiError && !e.transient
+        e instanceof ReadableError || (e instanceof ApiError && !e.transient)
           ? e.message
           : "Não foi possível salvar a revista. Confira a conexão e tente de novo.",
       );

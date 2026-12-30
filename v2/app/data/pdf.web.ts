@@ -1,5 +1,5 @@
 import type { DocumentPickerAsset } from "expo-document-picker";
-import { jpegUnder } from "./magazines.ts";
+import { jpegUnder, ReadableError } from "./magazines.ts";
 export async function pages(asset: DocumentPickerAsset) {
   const worker = new Worker(new URL("./pdf.worker", window.location.href));
   try {
@@ -26,7 +26,7 @@ function pdfjs() {
     script.onerror = () => {
       library = undefined;
       script.remove();
-      reject(Error("Não foi possível preparar o leitor de PDF."));
+      reject(new ReadableError("Não foi possível preparar o leitor de PDF."));
     };
     document.head.append(script);
   }));
