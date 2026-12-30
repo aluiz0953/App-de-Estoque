@@ -8,6 +8,9 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "estoque", "database_id": "41357407-45d1-4c0b-a55c-6c5e5ca1fc85", "migrations_dir": "migrations" }
   ],
+  // App web (../app, `npx expo export -p web`) na mesma origem da API. Só /api/* passa pelo Worker; rota do app sem arquivo recebe o index.html.
+  "assets": { "directory": "../app/dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
+  "build": { "command": "node scripts/dist-web.mjs" },
   "triggers": {
     // UTC: 07:00 e 07:30 e 03:00 em Brasília (UTC-3)
     "crons": ["0 10 * * *", "30 10 * * *", "0 6 * * *"]

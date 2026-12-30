@@ -66,6 +66,23 @@ export async function lotesAtivos(db: D1Database, produtoId: number) {
   return results.map(paraLote);
 }
 
+/** Lotes com saldo de todos os produtos numa consulta só (lista de estoque do app). */
+export async function lotesComSaldo(db: D1Database) {
+  const { results } = await db
+    .prepare(
+      `SELECT produto_id, numero_lote, quantidade, data_validade, preco_custo_lote_centavos FROM lotes
+       WHERE quantidade > 0 AND status IN ('ATIVO','VENCIDO') ORDER BY produto_id, data_validade, id`,
+    )
+    .all<Record<string, any>>();
+  return results.map((r) => ({
+    produtoId: r.produto_id,
+    numeroLote: r.numero_lote,
+    quantidade: r.quantidade,
+    dataValidade: r.data_validade || null,
+    precoCustoLoteCentavos: r.preco_custo_lote_centavos,
+  }));
+}
+
 // ---------------------------------------------------------------- entrada
 export async function entrada(db: D1Database, usuarioId: number, b: unknown, idem?: Idem): Promise<Resultado> {
   if (!ehObjeto(b)) throw invalido("Corpo inválido");
@@ -113,27 +130,34 @@ type Plano =
   | { ok: false; disponivel: number };
 
 /**
- * Lê os lotes ATIVO na ordem da estratégia e monta os statements da saída (tudo-ou-nada).
- * Cada UPDATE confere quantidade lida + status ATIVO; a guarda aborta o batch se algum não aplicou.
+ * Lê os lotes na ordem da estratégia e monta os statements da saída (tudo-ou-nada).
+ * Motivo VENCIDO baixa só lotes vencidos (validade mais antiga primeiro); os demais, só lotes ATIVO dentro da validade.
+ * Cada UPDATE confere quantidade e status lidos; a guarda aborta o batch se algum não aplicou.
  */
 export async function montarSaida(
   db: D1Database,
   usuarioId: number,
-  p: { produtoId: number; quantidade: number; motivo: string; estrategia: Estrategia; ocorrido: string | null },
+  p: { produtoId: number; quantidade: number; motivo: string; detalhe: string | null; estrategia: Estrategia; ocorrido: string | null },
 ): Promise<Plano> {
+  const vencido = p.motivo === "VENCIDO";
+  const estrategia = vencido ? "FEFO" : p.estrategia;
   // FEFO: validade mais próxima; sem validade por último; desempate pela entrada
   const ordem =
-    p.estrategia === "FIFO"
+    estrategia === "FIFO"
       ? "criado_em ASC, id ASC"
       : "(data_validade IS NULL OR data_validade = '') ASC, data_validade ASC, criado_em ASC, id ASC";
   const { results } = await db
     // Mesmo critério do Cron (validade <= hoje = vencido): lote vencido não sai entre a virada do dia e o job das 07:00.
     .prepare(
-      `SELECT id, quantidade FROM lotes WHERE produto_id = ? AND status = 'ATIVO' AND quantidade > 0
-         AND (data_validade IS NULL OR data_validade = '' OR data_validade > ?) ORDER BY ${ordem}`,
+      `SELECT id, quantidade, status FROM lotes WHERE produto_id = ? AND quantidade > 0
+         AND ${
+           vencido
+             ? "status IN ('ATIVO','VENCIDO') AND data_validade <> '' AND data_validade <= ?"
+             : "status = 'ATIVO' AND (data_validade IS NULL OR data_validade = '' OR data_validade > ?)"
+         } ORDER BY ${ordem}`,
     )
     .bind(p.produtoId, hojeSP())
-    .all<{ id: number; quantidade: number }>();
+    .all<{ id: number; quantidade: number; status: string }>();
   const disponivel = results.reduce((s, l) => s + l.quantidade, 0);
   if (disponivel < p.quantidade) return { ok: false, disponivel };
 
@@ -152,19 +176,19 @@ export async function montarSaida(
           `UPDATE lotes SET quantidade = quantidade - ?1,
              status = CASE WHEN quantidade - ?1 = 0 THEN 'BLOQUEADO' ELSE status END,
              atualizado_por = ?2, atualizado_em = ?3
-           WHERE id = ?4 AND quantidade = ?5 AND status = 'ATIVO'`,
+           WHERE id = ?4 AND quantidade = ?5 AND status = ?6`,
         )
-        .bind(usar, usuarioId, agora, l.id, l.quantidade),
+        .bind(usar, usuarioId, agora, l.id, l.quantidade, l.status),
       guarda(db),
     );
   }
   stmts.push(
     db
       .prepare(
-        `INSERT INTO movimentacoes_estoque (produto_id, tipo, quantidade, estrategia, motivo, data_movimentacao, ocorrido_em, usuario_id)
-         VALUES (?, 'SAIDA', ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO movimentacoes_estoque (produto_id, tipo, quantidade, estrategia, motivo, detalhe, data_movimentacao, ocorrido_em, usuario_id)
+         VALUES (?, 'SAIDA', ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .bind(p.produtoId, p.quantidade, p.estrategia, p.motivo, agora, p.ocorrido, usuarioId),
+      .bind(p.produtoId, p.quantidade, estrategia, p.motivo, p.detalhe, agora, p.ocorrido, usuarioId),
   );
   return { ok: true, stmts, consumidos };
 }
@@ -174,11 +198,12 @@ export async function saida(db: D1Database, usuarioId: number, b: unknown, estra
   const produtoId = inteiro(b.produtoId, "produtoId", 1);
   const quantidade = inteiro(b.quantidade, "quantidade", 1);
   const motivo = oneOf(b.motivo, MOTIVOS_SAIDA, "motivo");
+  const detalhe = texto(b.detalhe, "detalhe", 50, false);
   const ocorrido = normalizarOcorrido(b.ocorridoEm);
   if (!(await db.prepare("SELECT 1 FROM produtos WHERE id = ?").bind(produtoId).first())) throw naoEncontrado("Produto não encontrado");
 
   for (let tentativa = 1; tentativa <= 3; tentativa++) {
-    const plano = await montarSaida(db, usuarioId, { produtoId, quantidade, motivo, estrategia, ocorrido });
+    const plano = await montarSaida(db, usuarioId, { produtoId, quantidade, motivo, detalhe, estrategia, ocorrido });
     if (!plano.ok)
       return {
         status: 409,
@@ -263,6 +288,7 @@ export function paraMov(r: Record<string, any>) {
     quantidade: r.quantidade,
     estrategia: r.estrategia,
     motivo: r.motivo,
+    detalhe: r.detalhe,
     dataMovimentacao: r.data_movimentacao,
     ocorridoEm: r.ocorrido_em,
     usuario: r.usuario_id ? { id: r.usuario_id, username: r.username, fullName: r.full_name } : null,

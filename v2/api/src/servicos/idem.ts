@@ -47,7 +47,7 @@ const buscar = (db: D1Database, id: string) =>
 
 async function repetir(db: D1Database, idem: Idem, ex: Linha): Promise<Resultado> {
   if (ex.hash_corpo !== idem.hash || ex.usuario_id !== idem.usuarioId)
-    throw new Erro(422, "IDEMPOTENCY_KEY_REUTILIZADA", "Idempotency-Key já usada com outro corpo.");
+    throw new Erro(422, "IDEMPOTENCY_KEY_REUTILIZADA", "Esta operação já foi enviada com outros dados.");
   const salvo = JSON.parse(ex.resposta) as { recurso?: string; id?: number };
   let body: unknown = salvo;
   if (salvo?.recurso === "lote") body = await carregarLote(db, salvo.id!);

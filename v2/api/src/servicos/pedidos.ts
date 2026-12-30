@@ -138,6 +138,7 @@ export async function confirmarPedido(db: D1Database, usuarioId: number, id: num
         produtoId: it.produto_id,
         quantidade: it.qtd,
         motivo: "VENDA",
+        detalhe: "Pedido confirmado",
         estrategia,
         ocorrido: null,
       });

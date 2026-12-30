@@ -56,7 +56,7 @@ export async function gerarNotificacoes(db: D1Database, hoje: string, vencidosAg
   let criadas = 0;
   const novas: D1PreparedStatement[] = [];
 
-  // estoque crítico: produto ativo com soma dos lotes ATIVO < mínimo (mínimo 0 nunca alerta)
+  // estoque baixo (tipo ESTOQUE_CRITICO no banco): produto ativo com soma dos lotes ATIVO < mínimo (mínimo 0 nunca alerta)
   const { results: criticos } = await db
     .prepare(
       `SELECT p.id, p.nome, p.sku, p.estoque_minimo AS minimo, COALESCE(SUM(l.quantidade),0) AS qtd
@@ -71,8 +71,8 @@ export async function gerarNotificacoes(db: D1Database, hoje: string, vencidosAg
       inserir(
         db,
         "ESTOQUE_CRITICO",
-        `Estoque Crítico: ${p.nome}`,
-        `O produto ${p.nome} (SKU: ${p.sku}) está com estoque crítico. Quantidade disponível: ${p.qtd}, Estoque mínimo: ${p.minimo}.`,
+        `Estoque baixo: ${p.nome}`,
+        `O produto ${p.nome} (SKU: ${p.sku}) está com estoque baixo. Quantidade disponível: ${p.qtd}, Estoque mínimo: ${p.minimo}.`,
         p.id,
         null,
         { quantidade_atual: p.qtd, estoque_minimo: p.minimo },

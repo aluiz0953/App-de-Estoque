@@ -22,5 +22,10 @@ export interface Sessao {
   porCookie: boolean;
 }
 
-export type Vars = { sessao: Sessao; ip: string };
+export type Vars = {
+  sessao: Sessao;
+  ip: string;
+  auditoriaUsuario?: number; // conta envolvida quando não há sessão (login, cadastro, logout)
+  auditoriaOperacoes?: { endpoint: string; status: number }[]; // operações dentro de uma chamada só (sync)
+};
 export type Ctx = { Bindings: Bindings; Variables: Vars };

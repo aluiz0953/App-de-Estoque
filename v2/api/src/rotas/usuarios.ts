@@ -87,6 +87,10 @@ usuarios.delete("/:id", async (c) => {
   if (proprio(c, u.id)) throw invalido("Não é possível excluir a si mesmo.");
   try {
     await c.env.DB.batch([
+      // cadastro que nunca entrou só tem tentativas de login no log: as linhas ficam, sem o vínculo, e a conta pode sair
+      c.env.DB
+        .prepare("UPDATE audit_logs SET usuario_id = NULL WHERE usuario_id = ?1 AND EXISTS (SELECT 1 FROM usuarios WHERE id = ?1 AND last_login IS NULL)")
+        .bind(u.id),
       c.env.DB.prepare("DELETE FROM sessoes WHERE usuario_id = ?").bind(u.id),
       c.env.DB.prepare("DELETE FROM usuarios WHERE id = ?").bind(u.id),
     ]);

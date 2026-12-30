@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { hojeSP, somaDias } from "../src/lib/tempo";
 import { contar, criarLote, criarProduto, limparBanco, qtds, req, tokenDe } from "./util";
 
 beforeEach(limparBanco);
@@ -89,5 +90,81 @@ describe("GET /estoque/lotes/:produtoId", () => {
     const s = await req(token, "POST", "/estoque/saida/fefo", { produtoId: p, quantidade: 5, motivo: "VENDA" });
     expect(s.status).toBe(409);
     expect(s.json.disponivel).toBe(4);
+  });
+});
+
+describe("GET /estoque/lotes", () => {
+  it("devolve de uma vez os lotes ATIVO e VENCIDO com saldo de todos os produtos, em ordem", async () => {
+    const { token, id: uid } = await tokenDe("OPERATOR");
+    const a = await criarProduto();
+    const b = await criarProduto();
+    await criarLote(b, { quantidade: 7, validade: "2030-01-01", custo: 990 }, uid);
+    await criarLote(a, { quantidade: 4, validade: "2030-01-01" }, uid);
+    await criarLote(a, { quantidade: 6, validade: "2020-01-01", status: "VENCIDO" }, uid);
+    await criarLote(a, { quantidade: 2, validade: "" }, uid);
+    await criarLote(a, { quantidade: 0, validade: "2030-01-01" }, uid);
+    await criarLote(a, { quantidade: 3, validade: "2030-01-01", status: "BLOQUEADO" }, uid);
+    await criarLote(a, { quantidade: 3, validade: "2030-01-01", status: "RESERVADO" }, uid);
+    const r = await req(token, "GET", "/estoque/lotes");
+    expect(r.status).toBe(200);
+    expect(r.json.map((l: any) => [l.produtoId, l.quantidade, l.dataValidade])).toEqual([
+      [a, 2, null], [a, 6, "2020-01-01"], [a, 4, "2030-01-01"], [b, 7, "2030-01-01"],
+    ]);
+    expect(r.json[3]).toEqual({ produtoId: b, numeroLote: expect.any(String), quantidade: 7, dataValidade: "2030-01-01", precoCustoLoteCentavos: 990 });
+  });
+});
+
+describe("saída com motivo VENCIDO", () => {
+  const vencido = { motivo: "VENCIDO" };
+
+  it("tira só dos lotes vencidos (ATIVO ou já marcados pelo job), do mais antigo ao mais novo; o lote bom fica intacto", async () => {
+    const { token, id: uid } = await tokenDe("OPERATOR");
+    const p = await criarProduto();
+    const hoje = hojeSP();
+    const bom = await criarLote(p, { quantidade: 10, validade: somaDias(hoje, 1), criadoEm: "2025-01-01T00:00:00.000Z" }, uid);
+    const venceHoje = await criarLote(p, { quantidade: 3, validade: hoje, criadoEm: "2025-02-01T00:00:00.000Z" }, uid);
+    const marcado = await criarLote(p, { quantidade: 4, validade: "2020-01-01", status: "VENCIDO", criadoEm: "2025-03-01T00:00:00.000Z" }, uid);
+    for (const rota of ["fifo", "fefo"]) {
+      const r = await req(token, "POST", `/estoque/saida/${rota}`, { produtoId: p, quantidade: 1, ...vencido });
+      expect(r.json.lotesConsumidos).toEqual([{ loteId: marcado, quantidade: 1 }]);
+    }
+    const r = await req(token, "POST", "/estoque/saida/fefo", { produtoId: p, quantidade: 4, ...vencido });
+    expect(r.json.lotesConsumidos).toEqual([{ loteId: marcado, quantidade: 2 }, { loteId: venceHoje, quantidade: 2 }]);
+    expect((await qtds(p)).map((l) => [l.id, l.quantidade])).toEqual([[bom, 10], [venceHoje, 1], [marcado, 0]]);
+  });
+
+  it("saldo vencido insuficiente: 409 com o saldo vencido, nada é gravado; as outras saídas continuam sem ver o vencido", async () => {
+    const { token, id: uid } = await tokenDe("OPERATOR");
+    const p = await criarProduto();
+    await criarLote(p, { quantidade: 10, validade: "2030-01-01" }, uid);
+    await criarLote(p, { quantidade: 2, validade: "2020-01-01", status: "VENCIDO" }, uid);
+    await criarLote(p, { quantidade: 5, validade: "2020-01-01", status: "BLOQUEADO" }, uid);
+    const antes = await qtds(p);
+    const r = await req(token, "POST", "/estoque/saida/fefo", { produtoId: p, quantidade: 3, ...vencido });
+    expect(r.status).toBe(409);
+    expect(r.json).toMatchObject({ codigo: "ESTOQUE_INSUFICIENTE", disponivel: 2 });
+    expect((await req(token, "POST", "/estoque/saida/fefo", { produtoId: p, quantidade: 11, motivo: "PERDA" })).json.disponivel).toBe(10);
+    expect(await qtds(p)).toEqual(antes);
+    expect(await contar("movimentacoes_estoque")).toBe(0);
+  });
+
+  it("duas baixas simultâneas do mesmo lote já marcado VENCIDO: só uma passa", async () => {
+    const { token, id: uid } = await tokenDe("OPERATOR");
+    const p = await criarProduto();
+    await criarLote(p, { quantidade: 5, validade: "2020-01-01", status: "VENCIDO" }, uid);
+    const tirar = () => req(token, "POST", "/estoque/saida/fefo", { produtoId: p, quantidade: 4, ...vencido });
+    expect((await Promise.all([tirar(), tirar()])).map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await qtds(p))[0].quantidade).toBe(1);
+  });
+
+  it("por /sync/mutacoes: baixa o vencido, preserva o bom e informa o saldo considerado na recusa", async () => {
+    const { token, id: uid } = await tokenDe("OPERATOR");
+    const p = await criarProduto();
+    const bom = await criarLote(p, { quantidade: 10, validade: "2030-01-01" }, uid);
+    const venc = await criarLote(p, { quantidade: 5, validade: "2020-01-01", status: "VENCIDO" }, uid);
+    const r = await req(token, "POST", "/sync/mutacoes", { mutacoes: [mut("v1", p, 3, vencido), mut("v2", p, 3, vencido)] });
+    expect(r.json.resultados[0]).toMatchObject({ estado: "APLICADA", http: 200 });
+    expect(r.json.resultados[1]).toMatchObject({ estado: "CONFLITO", codigo: "ESTOQUE_INSUFICIENTE", disponivel: 2 });
+    expect((await qtds(p)).map((l) => [l.id, l.quantidade])).toEqual([[bom, 10], [venc, 2]]);
   });
 });

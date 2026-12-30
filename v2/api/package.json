@@ -5,6 +5,7 @@
   "main": "src/index.ts",
   "scripts": {
     "dev": "wrangler dev --local",
+    "deploy": "cd ../app && npx expo export -p web && cd ../api && wrangler deploy",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "db:migrar": "wrangler d1 migrations apply estoque --local",
