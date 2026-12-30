@@ -101,8 +101,9 @@ const MagazineRow = memo(function MagazineRow({
   );
 });
 import { useState } from "react";
-import { View } from "react-native";
+import { Linking, View } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import ExternalLink from "lucide-react-native/icons/external-link";
 import Plus from "lucide-react-native/icons/plus";
 import Trash2 from "lucide-react-native/icons/trash-2";
 import { brandNames } from "@/data/products";
@@ -233,6 +234,16 @@ export default function Revistas() {
       {add}
       {!!catalogs.length && estado !== "processando" && (
         <Choice options={["Todas", ...brands]} value={brand} select={select} />
+      )}
+      {!offline && (brand === "Todas" || brand === "O Boticário") && (
+        <Button
+          secondary
+          icon={ExternalLink}
+          title="Revista oficial O Boticário"
+          onPress={() =>
+            void Linking.openURL("https://catalogoloja.boticario.com.br/ssp/")
+          }
+        />
       )}
       {!rows.length && <State title={empty} />}
       <Presence>
