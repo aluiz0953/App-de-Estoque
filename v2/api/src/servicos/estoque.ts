@@ -24,7 +24,7 @@ const guarda = (db: D1Database) =>
 export const limparGuarda = (db: D1Database) => db.prepare("DELETE FROM guarda_batch");
 export const ehFalhaDeGuarda = (e: unknown) => {
   const t = `${(e as Error)?.message ?? ""} ${((e as Error)?.cause as Error)?.message ?? ""}`;
-  return t.includes("guarda_batch");
+  return /CHECK constraint failed: (ok = 1|guarda_batch)/.test(t); // o SQLite cita a expressão do CHECK, não a tabela
 };
 export const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
